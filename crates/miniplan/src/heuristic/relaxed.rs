@@ -414,11 +414,17 @@ pub(crate) fn rpg_backward_fact_costs(task: &Task, goal_pos: &State, goal_neg: &
 
 /// Lowest backward cost of a subgoal that `op` can be regressed through.
 ///
-/// That is `0.0` when `op` deletes a fact of `forbiddable`, otherwise the
-/// cheapest backward cost among its add effects. Returns `None` when no such
+/// That is `0.0` when `op` removes a fact of `forbiddable` (deletes it without
+/// adding it back, since adds win), otherwise the cheapest backward cost among
+/// its add effects. Returns `None` when no such
 /// subgoal has a finite cost yet.
 fn min_regression_cost(op: &Operator, back_cost: &[f64], forbiddable: &FixedBitSet) -> Option<f64> {
-    if !op.del.0.is_disjoint(forbiddable) {
+    let removes_forbiddable = op
+        .del
+        .0
+        .ones()
+        .any(|b| forbiddable.contains(b) && !op.add.0.contains(b));
+    if removes_forbiddable {
         return Some(0.0);
     }
 
@@ -512,6 +518,23 @@ mod tests {
             conditional: vec![],
             cost,
         }
+    }
+
+    /// An operator that deletes a forbiddable fact but adds it back does not remove it
+    /// (adds win), so it is not regressed through that fact for free.
+    #[test]
+    fn readding_a_forbiddable_fact_does_not_remove_it() {
+        let readd = make_op(0, "readd", &[], &[], &[0], &[0], 1);
+        let remove = make_op(1, "remove", &[], &[], &[], &[0], 1);
+        let mut forbiddable = FixedBitSet::with_capacity(10);
+        forbiddable.insert(0);
+        let back_cost = vec![f64::INFINITY; 10];
+
+        assert_eq!(min_regression_cost(&readd, &back_cost, &forbiddable), None);
+        assert_eq!(
+            min_regression_cost(&remove, &back_cost, &forbiddable),
+            Some(0.0)
+        );
     }
 
     /// Regression: h^FF skipped relaxed-unreachable goal facts and stayed finite (0 here),

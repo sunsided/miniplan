@@ -46,7 +46,8 @@ pub(super) fn can_regress(op: &Operator, subgoal: &Subgoal) -> bool {
 /// Regresses `subgoal` through `op`.
 ///
 /// The result requires `op`'s preconditions plus every part of `subgoal` that `op` does not
-/// establish itself. Both halves are sized for `num_facts` facts. Only meaningful when
+/// establish itself: required facts it does not add, and forbidden facts it does not remove
+/// (delete without adding back). Both halves are sized for `num_facts` facts. Only meaningful when
 /// [`can_regress`] holds.
 pub(super) fn regress(op: &Operator, subgoal: &Subgoal, num_facts: usize) -> Subgoal {
     let (must_hold, must_not_hold) = subgoal;
@@ -64,7 +65,8 @@ pub(super) fn regress(op: &Operator, subgoal: &Subgoal, num_facts: usize) -> Sub
     }
 
     for bit in must_not_hold.0.ones() {
-        if !op.del.0.contains(bit) {
+        let removed = op.del.0.contains(bit) && !op.add.0.contains(bit);
+        if !removed {
             new_not_hold.0.set(bit, true);
         }
     }
