@@ -1,15 +1,17 @@
 //! Goal formulas to disjunctive normal form, and literal sets to fact bitsets.
 //!
-//! [`walk_goal_description`] ignores the variables bound by `exists` and
-//! `forall` (it drops them and walks the body under the outer bindings). For
-//! quantifier-aware evaluation of derived-predicate bodies, use
-//! [`derived::eval_gd`](crate::ground::derived::eval_gd) instead.
+//! [`walk_goal_description`] expands `forall` and `exists` over the typed
+//! objects of the [`Vocabulary`] and checks every atom against it, so an atom
+//! with an undeclared predicate, a wrong arity, an unbound variable or an
+//! unknown object is an error instead of being dropped.
 
 use pddl::{AtomicFormula, FunctionTerm, GoalDescription, Literal, PredicateAtomicFormula, Term};
+use pddl::{Typed, Variable};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
-use crate::ground::types::Binding;
-use crate::task::{Fact, State, Task};
+use crate::ground::types::{Binding, generate_bindings, typed_params};
+use crate::task::{Fact, FactId, Object, State, TypeHierarchy};
 
 /// A grounded atom as `(predicate name, argument names)`.
 pub(crate) type Atom = (String, Vec<String>);
@@ -27,36 +29,140 @@ pub(crate) struct LiteralSet {
     pub neg: Vec<Atom>,
 }
 
+/// What a grounded atom may name: the declared predicates with their arities,
+/// and the objects, whose types also drive quantifier expansion.
+pub(crate) struct Vocabulary<'a> {
+    /// Arity of every declared predicate, derived predicate heads included.
+    arities: FxHashMap<String, usize>,
+    /// Names of all objects and constants.
+    object_names: FxHashSet<&'a str>,
+    /// All objects and constants, in declaration order.
+    pub(crate) objects: &'a [Object],
+    /// The domain's type hierarchy.
+    pub(crate) types: &'a TypeHierarchy,
+}
+
+impl<'a> Vocabulary<'a> {
+    /// The vocabulary of `predicates` (name and arity) over `objects`.
+    pub(crate) fn new(
+        predicates: impl IntoIterator<Item = (String, usize)>,
+        objects: &'a [Object],
+        types: &'a TypeHierarchy,
+    ) -> Self {
+        Self {
+            arities: predicates.into_iter().collect(),
+            object_names: objects.iter().map(|o| o.name.as_str()).collect(),
+            objects,
+            types,
+        }
+    }
+
+    /// Checks that `atom` names a declared predicate with the right arity and
+    /// only known objects.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::Ground`] naming the atom and what is wrong with it.
+    pub(crate) fn check(&self, atom: &Atom) -> Result<(), MiniplanError> {
+        let (predicate, args) = atom;
+        let error = |what: String| {
+            let shown = std::iter::once(predicate.as_str())
+                .chain(args.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Err(MiniplanError::Ground(format!("{what} in `({shown})`")))
+        };
+
+        let Some(&arity) = self.arities.get(predicate) else {
+            return error(format!("undeclared predicate `{predicate}`"));
+        };
+        if arity != args.len() {
+            return error(format!(
+                "`{predicate}` takes {arity} arguments, not {}",
+                args.len()
+            ));
+        }
+
+        for arg in args {
+            if arg.starts_with('?') {
+                return error(format!("unbound variable `{arg}`"));
+            }
+            if !self.object_names.contains(arg.as_str()) {
+                return error(format!("unknown object `{arg}`"));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Every binding of the quantified `vars` over their typed objects, each
+    /// followed by `outer`, so the quantified variables shadow outer ones of
+    /// the same name.
+    pub(crate) fn quantified_bindings(
+        &self,
+        vars: &[Typed<Variable>],
+        outer: &[Binding],
+    ) -> Vec<Vec<Binding>> {
+        generate_bindings(&typed_params(vars), self.objects, self.types)
+            .into_iter()
+            .map(|mut inner| {
+                inner.extend_from_slice(outer);
+                inner
+            })
+            .collect()
+    }
+}
+
 /// Converts a goal definition under `bindings` into disjunctive normal form.
 ///
-/// `and` multiplies out its operands, `or` concatenates them. Equalities are
-/// decided statically from the names both sides ground to: a positive
-/// equality is true when they match, a negated one when they differ.
-/// Quantifiers are not expanded (see the module docs).
+/// `and` multiplies out its operands, `or` concatenates them. `forall` is the
+/// conjunction and `exists` the disjunction of its body over every binding of
+/// the quantified variables. Equalities are decided statically from the names
+/// both sides ground to: a positive equality is true when they match, a
+/// negated one when they differ.
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] for a negated non-atomic formula, an
-/// `imply`, or a numeric comparison anywhere in `gd`.
+/// `imply`, a numeric comparison, or an atom [`Vocabulary::check`] rejects.
 pub(crate) fn walk_goal_description(
     gd: &GoalDescription,
     bindings: &[Binding],
+    vocab: &Vocabulary<'_>,
 ) -> Result<Vec<LiteralSet>, MiniplanError> {
     match gd {
-        GoalDescription::AtomicFormula(af) => Ok(walk_atomic_formula(af, bindings)),
-        GoalDescription::Literal(lit) => Ok(walk_literal(lit, bindings)),
-        GoalDescription::And(gds) => walk_conjunction(gds, bindings),
+        GoalDescription::AtomicFormula(af) => walk_atomic_formula(af, true, bindings, vocab),
+        GoalDescription::Literal(Literal::AtomicFormula(af)) => {
+            walk_atomic_formula(af, true, bindings, vocab)
+        }
+        GoalDescription::Literal(Literal::NotAtomicFormula(af)) => {
+            walk_atomic_formula(af, false, bindings, vocab)
+        }
+        GoalDescription::And(gds) => {
+            let mut results = vec![LiteralSet::default()];
+            for g in gds {
+                let sub = walk_goal_description(g, bindings, vocab)?;
+                results = cartesian_product_dnf(&results, &sub);
+            }
+
+            Ok(results)
+        }
         GoalDescription::Or(gds) => {
             let mut all = Vec::new();
             for g in gds {
-                all.extend(walk_goal_description(g, bindings)?);
+                all.extend(walk_goal_description(g, bindings, vocab)?);
             }
 
             Ok(all)
         }
         GoalDescription::Not(inner) => match inner.as_ref() {
-            GoalDescription::AtomicFormula(af) => Ok(walk_negated_atomic_formula(af, bindings)),
-            GoalDescription::Literal(lit) => Ok(walk_negated_literal(lit, bindings)),
+            GoalDescription::AtomicFormula(af)
+            | GoalDescription::Literal(Literal::AtomicFormula(af)) => {
+                walk_atomic_formula(af, false, bindings, vocab)
+            }
+            GoalDescription::Literal(Literal::NotAtomicFormula(af)) => {
+                walk_atomic_formula(af, true, bindings, vocab)
+            }
             _ => Err(MiniplanError::Ground(
                 "negation of non-atom in goal not supported".into(),
             )),
@@ -64,8 +170,22 @@ pub(crate) fn walk_goal_description(
         GoalDescription::Imply(_, _) => {
             Err(MiniplanError::Ground("imply in goal not supported".into()))
         }
-        GoalDescription::ForAll(_, body) | GoalDescription::Exists(_, body) => {
-            walk_goal_description(body, bindings)
+        GoalDescription::ForAll(vars, body) => {
+            let mut results = vec![LiteralSet::default()];
+            for inner in vocab.quantified_bindings(vars, bindings) {
+                let sub = walk_goal_description(body, &inner, vocab)?;
+                results = cartesian_product_dnf(&results, &sub);
+            }
+
+            Ok(results)
+        }
+        GoalDescription::Exists(vars, body) => {
+            let mut all = Vec::new();
+            for inner in vocab.quantified_bindings(vars, bindings) {
+                all.extend(walk_goal_description(body, &inner, vocab)?);
+            }
+
+            Ok(all)
         }
         GoalDescription::FluentComparison(_) => Err(MiniplanError::Ground(
             "numeric comparison in goal not supported in v1".into(),
@@ -73,88 +193,44 @@ pub(crate) fn walk_goal_description(
     }
 }
 
-/// Converts the conjunction of `gds` into disjunctive normal form by
-/// multiplying out the operands left to right.
+/// Converts an atomic formula, or its negation when `!positive`, into
+/// disjunctive normal form.
+///
+/// A predicate yields one conjunction with the checked atom. An equality is a
+/// constraint rather than a fact and is decided right away: trivially true or
+/// unsatisfiable (no conjunction), depending on whether both sides ground to
+/// the same name.
 ///
 /// # Errors
 ///
-/// Propagates the errors of [`walk_goal_description`] for any operand.
-fn walk_conjunction(
-    gds: &[GoalDescription],
+/// Returns the error of [`Vocabulary::check`] for the atom.
+fn walk_atomic_formula(
+    af: &AtomicFormula<Term>,
+    positive: bool,
     bindings: &[Binding],
+    vocab: &Vocabulary<'_>,
 ) -> Result<Vec<LiteralSet>, MiniplanError> {
-    let mut results = vec![LiteralSet::default()];
-    for g in gds {
-        let sub = walk_goal_description(g, bindings)?;
-        results = cartesian_product_dnf(&results, &sub);
-    }
-
-    Ok(results)
-}
-
-/// Converts a literal into disjunctive normal form.
-fn walk_literal(lit: &Literal<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
-    match lit {
-        Literal::AtomicFormula(af) => walk_atomic_formula(af, bindings),
-        Literal::NotAtomicFormula(af) => walk_negated_atomic_formula(af, bindings),
-    }
-}
-
-/// Converts a positive atomic formula into a single conjunction.
-///
-/// A predicate yields one conjunction with the atom. An equality is a
-/// constraint rather than a fact and is decided right away: trivially true
-/// when both sides ground to the same name, unsatisfiable (no conjunction)
-/// otherwise.
-fn walk_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
     match af {
         AtomicFormula::Equality(eq) => {
-            if same_object(eq.first(), eq.second(), bindings) {
+            let same =
+                term_to_string(eq.first(), bindings) == term_to_string(eq.second(), bindings);
+            Ok(if same == positive {
                 vec![LiteralSet::default()]
             } else {
                 vec![]
-            }
+            })
         }
-        AtomicFormula::Predicate(pred) => vec![LiteralSet {
-            pos: vec![ground_atom(pred, bindings)],
-            neg: Vec::new(),
-        }],
-    }
-}
-
-/// Whether `first` and `second` ground to the same name under `bindings`.
-fn same_object(first: &Term, second: &Term, bindings: &[Binding]) -> bool {
-    term_to_string(first, bindings) == term_to_string(second, bindings)
-}
-
-/// Converts a negated atomic formula into disjunctive normal form.
-///
-/// A negated equality is decided right away: unsatisfiable (no conjunction)
-/// when both sides ground to the same name, trivially true otherwise.
-fn walk_negated_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
-    match af {
-        AtomicFormula::Equality(eq) => {
-            if same_object(eq.first(), eq.second(), bindings) {
-                vec![]
+        AtomicFormula::Predicate(pred) => {
+            let atom = ground_atom(pred, bindings);
+            vocab.check(&atom)?;
+            let mut set = LiteralSet::default();
+            if positive {
+                set.pos.push(atom);
             } else {
-                vec![LiteralSet::default()]
+                set.neg.push(atom);
             }
-        }
-        AtomicFormula::Predicate(pred) => vec![LiteralSet {
-            pos: Vec::new(),
-            neg: vec![ground_atom(pred, bindings)],
-        }],
-    }
-}
 
-/// Converts `(not lit)` into disjunctive normal form.
-///
-/// The literal's own polarity is ignored: `(not (not p))` is read as
-/// `(not p)`.
-fn walk_negated_literal(lit: &Literal<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
-    match lit {
-        Literal::NotAtomicFormula(af) | Literal::AtomicFormula(af) => {
-            walk_negated_atomic_formula(af, bindings)
+            Ok(vec![set])
         }
     }
 }
@@ -172,8 +248,8 @@ pub(super) fn ground_atom(pred: &PredicateAtomicFormula<Term>, bindings: &[Bindi
 
 /// Grounds a term to an object name.
 ///
-/// Variables are replaced by their binding; unbound variables keep their own
-/// name (including the `?`). Function terms render as `f(a,b)`.
+/// Variables are replaced by their first binding; unbound variables keep their
+/// own name (including the `?`). Function terms render as `f(a,b)`.
 pub(crate) fn term_to_string(term: &Term, bindings: &[Binding]) -> String {
     match term {
         Term::Name(n) => n.to_string(),
@@ -223,32 +299,53 @@ fn cartesian_product_dnf(left: &[LiteralSet], right: &[LiteralSet]) -> Vec<Liter
     result
 }
 
-/// Converts a conjunction into `(positive, negative)` fact bitsets sized for
-/// `task`.
+/// The facts grounding has met so far, with dense ids in order of first use.
 ///
-/// Atoms outside the task's fact universe are silently dropped.
-pub(super) fn build_state_from_literals(literals: &LiteralSet, task: &Task) -> (State, State) {
-    (
-        atoms_to_state(&literals.pos, task),
-        atoms_to_state(&literals.neg, task),
-    )
+/// Facts are interned on demand, so the universe holds only facts that the
+/// initial state, the goal or some operator mentions. Bitsets built while it
+/// grows are shorter than the final universe; grounding resizes them all at
+/// the end.
+#[derive(Debug, Default)]
+pub(super) struct FactTable {
+    /// Facts by id.
+    pub facts: Vec<Fact>,
+    /// The inverse of [`FactTable::facts`].
+    pub index: FxHashMap<Fact, FactId>,
 }
 
-/// Sets the bit of every atom in `atoms` that is part of the task's fact
-/// universe.
-fn atoms_to_state(atoms: &[Atom], task: &Task) -> State {
-    let mut state = State::new(task.num_facts());
-    for (pred, args) in atoms {
-        let fact = Fact {
-            predicate: pred.clone(),
-            args: args.clone(),
-        };
-        if let Some(id) = task.fact_id(&fact) {
-            state.set(id, true);
-        }
+impl FactTable {
+    /// Returns the id of `fact`, adding it first if it is new.
+    pub fn intern(&mut self, fact: Fact) -> FactId {
+        let facts = &mut self.facts;
+        *self.index.entry(fact).or_insert_with_key(|fact| {
+            facts.push(fact.clone());
+            FactId(facts.len() - 1)
+        })
     }
 
-    state
+    /// Interns every atom of `atoms` and returns them as a bitset.
+    pub fn state(&mut self, atoms: &[Atom]) -> State {
+        let ids: Vec<FactId> = atoms
+            .iter()
+            .map(|(predicate, args)| {
+                self.intern(Fact {
+                    predicate: predicate.clone(),
+                    args: args.clone(),
+                })
+            })
+            .collect();
+        let mut state = State::new(self.facts.len());
+        for id in ids {
+            state.set(id, true);
+        }
+
+        state
+    }
+
+    /// The `(positive, negative)` bitsets of a conjunction.
+    pub fn literal_states(&mut self, literals: &LiteralSet) -> (State, State) {
+        (self.state(&literals.pos), self.state(&literals.neg))
+    }
 }
 
 #[cfg(test)]
@@ -256,11 +353,6 @@ mod tests {
     use pddl::Parser;
 
     use super::*;
-
-    /// Parses `src` as a goal description.
-    fn goal(src: &str) -> GoalDescription {
-        GoalDescription::from_str(src).expect("goal parses")
-    }
 
     /// The bindings `?a -> a`, `?b -> b`, `?c -> a`.
     fn bindings() -> Vec<Binding> {
@@ -271,21 +363,36 @@ mod tests {
         ]
     }
 
+    /// Walks the goal `src` under [`bindings`] with the unary predicate `p` over objects
+    /// `a` and `b`.
+    fn walk(src: &str) -> Result<Vec<LiteralSet>, MiniplanError> {
+        let objects = ["a", "b"].map(|name| Object {
+            name: name.into(),
+            type_name: "object".into(),
+        });
+        let types = TypeHierarchy::new();
+        let vocab = Vocabulary::new([("p".to_owned(), 1)], &objects, &types);
+        let gd = GoalDescription::from_str(src).expect("goal parses");
+
+        walk_goal_description(&gd, &bindings(), &vocab)
+    }
+
+    /// The atom `p(arg)`.
+    fn p(arg: &str) -> Atom {
+        ("p".to_owned(), vec![arg.to_owned()])
+    }
+
     /// A positive equality holds exactly when both sides name the same object.
     #[test]
     fn positive_equality_is_decided() {
-        let holds = walk_goal_description(&goal("(= ?a ?c)"), &bindings()).unwrap();
-        let fails = walk_goal_description(&goal("(= ?a ?b)"), &bindings()).unwrap();
-
-        assert_eq!(holds.len(), 1);
-        assert!(fails.is_empty());
+        assert_eq!(walk("(= ?a ?c)").unwrap().len(), 1);
+        assert!(walk("(= ?a ?b)").unwrap().is_empty());
     }
 
     /// A false operand makes the whole conjunction false instead of being dropped.
     #[test]
     fn false_conjunct_falsifies_the_conjunction() {
-        let dnf =
-            walk_goal_description(&goal("(and (p ?a) (not (= ?a ?c)))"), &bindings()).unwrap();
+        let dnf = walk("(and (p ?a) (not (= ?a ?c)))").unwrap();
 
         assert!(dnf.is_empty(), "{dnf:?}");
     }
@@ -293,10 +400,45 @@ mod tests {
     /// A true inequality leaves the other conjuncts in place.
     #[test]
     fn true_inequality_keeps_the_conjunction() {
-        let dnf =
-            walk_goal_description(&goal("(and (p ?a) (not (= ?a ?b)))"), &bindings()).unwrap();
+        let dnf = walk("(and (p ?a) (not (= ?a ?b)))").unwrap();
 
         assert_eq!(dnf.len(), 1);
-        assert_eq!(dnf[0].pos, vec![("p".to_owned(), vec!["a".to_owned()])]);
+        assert_eq!(dnf[0].pos, vec![p("a")]);
+    }
+
+    /// `forall` is the conjunction and `exists` the disjunction over all objects.
+    #[test]
+    fn quantifiers_expand_over_the_objects() {
+        let all = walk("(forall (?x) (p ?x))").unwrap();
+        let any = walk("(exists (?x) (not (p ?x)))").unwrap();
+
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].pos, vec![p("a"), p("b")]);
+        assert_eq!(any.len(), 2);
+        assert_eq!(any[1].neg, vec![p("b")]);
+    }
+
+    /// A quantified variable shadows an outer binding of the same name.
+    #[test]
+    fn quantified_variable_shadows_the_outer_binding() {
+        let dnf = walk("(forall (?a) (p ?a))").unwrap();
+
+        assert_eq!(dnf[0].pos, vec![p("a"), p("b")]);
+    }
+
+    /// Atoms outside the vocabulary are errors, not silently dropped preconditions.
+    #[test]
+    fn unknown_atoms_are_rejected() {
+        for (src, expected) in [
+            ("(q ?a)", "undeclared predicate `q`"),
+            ("(p ?a ?b)", "`p` takes 1 arguments, not 2"),
+            ("(p ?z)", "unbound variable `?z`"),
+            ("(not (p c))", "unknown object `c`"),
+        ] {
+            let Err(MiniplanError::Ground(msg)) = walk(src) else {
+                panic!("{src} should be rejected");
+            };
+            assert!(msg.contains(expected), "{src}: {msg}");
+        }
     }
 }

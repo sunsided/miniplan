@@ -6,14 +6,13 @@
 //! resulting facts are added to it.
 
 use pddl::{AtomicFormula, ConditionalEffect, EffectCondition, Effects, PrimitiveEffect};
-use pddl::{DerivedPredicate, Domain, GoalDescription, Literal, StructureDef, Term, Typed};
+use pddl::{DerivedPredicate, Domain, GoalDescription, Literal, StructureDef, Term};
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::ground::action::intern_fact;
-use crate::ground::formula::{ground_atom, term_to_string};
-use crate::ground::types::{Binding, generate_bindings, type_to_string};
-use crate::task::{Fact, Object, Task, TypeHierarchy};
+use crate::ground::formula::{Vocabulary, ground_atom, term_to_string};
+use crate::ground::types::{Binding, generate_bindings, typed_params};
+use crate::task::Fact;
 
 /// One `(:derived (head ?params) body)` rule.
 #[derive(Debug, Clone)]
@@ -140,15 +139,8 @@ fn check_body_references(
     Ok(())
 }
 
-/// Converts typed variables into `(variable, type name)` pairs.
-fn typed_params(vars: &[Typed<pddl::Variable>]) -> Vec<(String, String)> {
-    vars.iter()
-        .map(|tv| (tv.value().to_string(), type_to_string(tv.type_())))
-        .collect()
-}
-
 /// Returns the names of all predicates that some action adds or deletes.
-fn extract_fluent_names(domain: &Domain) -> FxHashSet<String> {
+pub(crate) fn extract_fluent_names(domain: &Domain) -> FxHashSet<String> {
     let mut names = FxHashSet::default();
     for def in domain.structure().iter() {
         if let StructureDef::Action(action) = def {
@@ -242,8 +234,7 @@ fn collect_pred_names_in_gd_inner(gd: &GoalDescription, names: &mut FxHashSet<St
     }
 }
 
-/// Evaluates every rule against the initial state and adds the derived facts
-/// to `task.init` (and to the fact universe, should one be missing).
+/// Evaluates every rule against the initial facts and returns the facts it derives.
 ///
 /// All rules are evaluated against the original initial facts, so derived
 /// facts never feed into other rules.
@@ -251,70 +242,52 @@ fn collect_pred_names_in_gd_inner(gd: &GoalDescription, names: &mut FxHashSet<St
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a rule body contains a numeric
-/// comparison.
-pub(crate) fn expand_into_init_with_rules(
-    task: &mut Task,
+/// comparison or an atom [`Vocabulary::check`] rejects.
+pub(crate) fn derive(
     rule_set: &DerivedRuleSet,
-) -> Result<(), MiniplanError> {
-    if rule_set.rules.is_empty() {
-        return Ok(());
-    }
-
-    let init_facts: FxHashSet<Fact> = task
-        .init
-        .0
-        .ones()
-        .filter_map(|id| task.facts.get(id).cloned())
-        .collect();
-
+    init_facts: &FxHashSet<Fact>,
+    vocab: &Vocabulary<'_>,
+) -> Result<Vec<Fact>, MiniplanError> {
+    let mut derived = Vec::new();
     for rule in &rule_set.rules {
-        let bindings_list = generate_bindings(&rule.params, &task.objects, &task.types);
-        for bindings in &bindings_list {
-            if eval_gd(
-                &rule.body,
-                bindings,
-                &init_facts,
-                &task.objects,
-                &task.types,
-            )? {
-                let fact = Fact {
+        for bindings in &generate_bindings(&rule.params, vocab.objects, vocab.types) {
+            if eval_gd(&rule.body, bindings, init_facts, vocab)? {
+                derived.push(Fact {
                     predicate: rule.head_name.clone(),
                     args: bindings.iter().map(|(_, v)| v.clone()).collect(),
-                };
-                add_derived_fact(task, fact);
+                });
             }
         }
     }
 
-    Ok(())
-}
-
-/// Marks `fact` as true in the initial state, interning it first if needed.
-fn add_derived_fact(task: &mut Task, fact: Fact) {
-    let id = intern_fact(&mut task.facts, &mut task.fact_index, fact);
-    task.init.set(id, true);
+    Ok(derived)
 }
 
 /// Evaluates a goal definition under `bindings` against a fixed fact set.
 ///
 /// Unlike [`walk_goal_description`](crate::ground::formula::walk_goal_description),
-/// quantifiers are expanded over the typed `objects`, and `imply` is supported.
+/// quantifiers are expanded over the typed objects of `vocab`, and `imply` is supported.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] when `gd` contains a numeric comparison.
+/// Returns [`MiniplanError::Ground`] when `gd` contains a numeric comparison or an
+/// atom [`Vocabulary::check`] rejects.
 pub(crate) fn eval_gd(
     gd: &GoalDescription,
     bindings: &[Binding],
     facts: &FxHashSet<Fact>,
-    objects: &[Object],
-    types: &TypeHierarchy,
+    vocab: &Vocabulary<'_>,
 ) -> Result<bool, MiniplanError> {
-    let eval = |g: &GoalDescription| eval_gd(g, bindings, facts, objects, types);
+    let eval = |g: &GoalDescription| eval_gd(g, bindings, facts, vocab);
 
     match gd {
-        GoalDescription::AtomicFormula(af) => Ok(eval_atomic_formula(af, bindings, facts)),
-        GoalDescription::Literal(lit) => Ok(eval_literal(lit, bindings, facts)),
+        GoalDescription::AtomicFormula(af)
+        | GoalDescription::Literal(Literal::AtomicFormula(af)) => {
+            eval_atomic_formula(af, bindings, facts, vocab)
+        }
+        GoalDescription::Literal(Literal::NotAtomicFormula(af)) => {
+            Ok(!eval_atomic_formula(af, bindings, facts, vocab)?)
+        }
         GoalDescription::And(gds) => {
             for g in gds {
                 if !eval(g)? {
@@ -341,24 +314,12 @@ pub(crate) fn eval_gd(
 
             eval(b)
         }
-        GoalDescription::Exists(vars, body) => eval_quantified(
-            Quantifier::Exists,
-            vars,
-            body,
-            bindings,
-            facts,
-            objects,
-            types,
-        ),
-        GoalDescription::ForAll(vars, body) => eval_quantified(
-            Quantifier::ForAll,
-            vars,
-            body,
-            bindings,
-            facts,
-            objects,
-            types,
-        ),
+        GoalDescription::Exists(vars, body) => {
+            eval_quantified(Quantifier::Exists, vars, body, bindings, facts, vocab)
+        }
+        GoalDescription::ForAll(vars, body) => {
+            eval_quantified(Quantifier::ForAll, vars, body, bindings, facts, vocab)
+        }
         GoalDescription::FluentComparison(_) => Err(MiniplanError::Ground(
             "numeric comparisons in derived predicate bodies are not supported".into(),
         )),
@@ -386,19 +347,16 @@ enum Quantifier {
 /// comparison.
 fn eval_quantified(
     quantifier: Quantifier,
-    vars: &[Typed<pddl::Variable>],
+    vars: &[pddl::Typed<pddl::Variable>],
     body: &GoalDescription,
     bindings: &[Binding],
     facts: &FxHashSet<Fact>,
-    objects: &[Object],
-    types: &TypeHierarchy,
+    vocab: &Vocabulary<'_>,
 ) -> Result<bool, MiniplanError> {
     let decisive = quantifier == Quantifier::Exists;
 
-    for inner_bindings in generate_bindings(&typed_params(vars), objects, types) {
-        let mut combined = inner_bindings;
-        combined.extend_from_slice(bindings);
-        if eval_gd(body, &combined, facts, objects, types)? == decisive {
+    for combined in vocab.quantified_bindings(vars, bindings) {
+        if eval_gd(body, &combined, facts, vocab)? == decisive {
             return Ok(decisive);
         }
     }
@@ -407,34 +365,34 @@ fn eval_quantified(
 }
 
 /// Evaluates an atomic formula: equality compares the grounded names,
-/// a predicate is looked up in `facts`.
+/// a predicate is checked against `vocab` and looked up in `facts`.
+///
+/// # Errors
+///
+/// Returns the error of [`Vocabulary::check`] for the atom.
 fn eval_atomic_formula(
     af: &AtomicFormula<Term>,
     bindings: &[Binding],
     facts: &FxHashSet<Fact>,
-) -> bool {
+    vocab: &Vocabulary<'_>,
+) -> Result<bool, MiniplanError> {
     match af {
         AtomicFormula::Equality(eq) => {
-            term_to_string(eq.first(), bindings) == term_to_string(eq.second(), bindings)
+            Ok(term_to_string(eq.first(), bindings) == term_to_string(eq.second(), bindings))
         }
         AtomicFormula::Predicate(pred) => {
-            let (predicate, args) = ground_atom(pred, bindings);
-            facts.contains(&Fact { predicate, args })
+            let atom = ground_atom(pred, bindings);
+            vocab.check(&atom)?;
+            let (predicate, args) = atom;
+            Ok(facts.contains(&Fact { predicate, args }))
         }
-    }
-}
-
-/// Evaluates a possibly negated atomic formula.
-fn eval_literal(lit: &Literal<Term>, bindings: &[Binding], facts: &FxHashSet<Fact>) -> bool {
-    match lit {
-        Literal::AtomicFormula(af) => eval_atomic_formula(af, bindings, facts),
-        Literal::NotAtomicFormula(af) => !eval_atomic_formula(af, bindings, facts),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::Task;
     use pddl::{Domain, Parser, Problem};
 
     /// Domain whose `can-place` rule combines `or`, `exists` and static facts.

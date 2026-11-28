@@ -26,7 +26,8 @@ applyTo: "crates/miniplan/src/search.rs,crates/miniplan/src/search/**,crates/min
   examples matching on it keep a wildcard arm.
 - Planners that do not support a task feature (conditional effects, derived predicates)
   return an error such as `UnsupportedConditionalEffects` instead of searching wrongly.
-  `PlannerCapabilities` matches what the planner really supports.
+- Grounding and lifting read every PDDL construct exactly or reject it with an error:
+  an unknown atom, an unbound variable or an unsupported construct is never dropped.
 - `SearchStats` fields (`plan_cost`, `plan_length`, `nodes_expanded`) agree with the
   returned plan.
 - Performance changes to a hot path come with `task bench` numbers in the PR (before and

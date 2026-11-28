@@ -2,10 +2,9 @@
 //!
 //! The translation reads PDDL exactly as the grounder does, so that a lifted planner and a
 //! grounded one see the same task: the same object order and names, the same precondition
-//! DNF (one schema per disjunct), the same goal (the first disjunct), and the same
-//! treatment of atoms outside the fact universe (unknown predicates or objects), which are
-//! dropped. Equality is kept as a constraint on the parameters instead of being decided
-//! per binding.
+//! DNF (one schema per disjunct), the same goal, and the same rejection of atoms with an
+//! undeclared predicate, a wrong arity, an unbound variable or an unknown object. Equality
+//! is kept as a constraint on the parameters instead of being decided per binding.
 
 use fixedbitset::FixedBitSet;
 use pddl::{
@@ -16,9 +15,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
 use crate::ground::{
-    Atom, combined_precondition, extract_action_cost, extract_objects, extract_types,
-    objects_of_type, precondition_to_goal, reject_pddl_plus, term_to_string, type_to_string,
-    walk_goal_description,
+    ActionCost, Atom, Vocabulary, combined_precondition, declared_predicates, extract_objects,
+    extract_types, goal_literals, objects_of_type, reject_pddl_plus, term_to_string,
+    type_to_string,
 };
 use crate::lifted::state::LiftedState;
 use crate::lifted::task::{
@@ -37,9 +36,12 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 ///   quantified preconditions (`exists`, `forall`), conditional or quantified effects
 ///   (`when`, `forall`), function terms, and equalities over names that are not objects.
 /// - [`MiniplanError::Ground`] for a negated non-atom, an `imply` or a numeric comparison
-///   in a precondition or the goal, or an unsatisfiable goal, as for
+///   in a precondition or the goal, an unsatisfiable goal, or an atom with an undeclared
+///   predicate, a wrong arity, an unbound variable or an unknown object, as for
 ///   [`ground`](crate::ground::ground).
-/// - The errors of action-cost extraction, as for [`ground`](crate::ground::ground).
+/// - [`MiniplanError::Unsupported`] for a disjunctive goal and for action costs read from
+///   numeric fluents, and the other errors of action-cost extraction, as for
+///   [`ground`](crate::ground::ground).
 ///
 /// # Examples
 ///
@@ -80,8 +82,16 @@ pub fn lift(domain: &Domain, problem: &Problem) -> Result<LiftedTask, MiniplanEr
         schemas.extend(lift_action(action, &symbols, &objects, &types)?);
     }
 
-    let (static_facts, init) = initial_facts(&symbols, problem);
-    let (goal_pos, goal_neg) = goal(&symbols, problem)?;
+    let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types);
+    let (static_facts, init) = initial_facts(&symbols, &vocab, problem)?;
+    let goal = goal_literals(problem, &vocab)?;
+    let resolve = |atoms: &[Atom]| {
+        atoms
+            .iter()
+            .map(|(name, args)| symbols.ground_atom(name, args))
+            .collect()
+    };
+    let (goal_pos, goal_neg) = (resolve(&goal.pos), resolve(&goal.neg));
 
     Ok(LiftedTask {
         predicates: symbols.predicates,
@@ -161,20 +171,16 @@ impl Symbols {
         }
     }
 
-    /// The ground atom `name(args)`, or `None` if the predicate or an object is unknown or
-    /// the arity is wrong: such an atom is outside the grounder's fact universe.
-    fn ground_atom(&self, name: &str, args: &[String]) -> Option<GroundAtom> {
-        let predicate = *self.predicate_ids.get(name)?;
-        if self.predicates[predicate].arity != args.len() {
-            return None;
+    /// The ground atom `name(args)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the atom was not checked by [`Vocabulary::check`] first.
+    fn ground_atom(&self, name: &str, args: &[String]) -> GroundAtom {
+        GroundAtom {
+            predicate: self.predicate_ids[name],
+            args: args.iter().map(|a| self.object_ids[a]).collect(),
         }
-
-        let args = args
-            .iter()
-            .map(|a| self.object_ids.get(a).copied())
-            .collect::<Option<Box<[ObjectId]>>>()?;
-
-        Some(GroundAtom { predicate, args })
     }
 }
 
@@ -213,8 +219,16 @@ fn mark_fluents(predicates: &mut [Predicate], actions: &[&ActionDefinition]) {
 
 /// Splits the problem's `:init` atoms into the static facts and the initial state.
 ///
-/// Only positive predicate atoms inside the fact universe count, as in the grounder.
-fn initial_facts(symbols: &Symbols, problem: &Problem) -> (LiftedState, LiftedState) {
+/// Only positive predicate atoms count, as in the grounder.
+///
+/// # Errors
+///
+/// Returns the error of [`Vocabulary::check`] for an atom outside `vocab`.
+fn initial_facts(
+    symbols: &Symbols,
+    vocab: &Vocabulary<'_>,
+    problem: &Problem,
+) -> Result<(LiftedState, LiftedState), MiniplanError> {
     let mut static_facts = LiftedState::empty(symbols.predicates.len());
     let mut init = LiftedState::empty(symbols.predicates.len());
 
@@ -224,10 +238,12 @@ fn initial_facts(symbols: &Symbols, problem: &Problem) -> (LiftedState, LiftedSt
             continue;
         };
 
-        let args: Vec<String> = pred.values().iter().map(ToString::to_string).collect();
-        let Some(atom) = symbols.ground_atom(pred.predicate(), &args) else {
-            continue;
-        };
+        let checked: Atom = (
+            pred.predicate().to_string(),
+            pred.values().iter().map(ToString::to_string).collect(),
+        );
+        vocab.check(&checked)?;
+        let atom = symbols.ground_atom(&checked.0, &checked.1);
 
         let target = if symbols.predicates[atom.predicate].fluent {
             &mut init
@@ -237,45 +253,7 @@ fn initial_facts(symbols: &Symbols, problem: &Problem) -> (LiftedState, LiftedSt
         target.insert(atom.predicate, &atom.args);
     }
 
-    (static_facts, init)
-}
-
-/// The goal literals: the first disjunct of the goal's DNF, as in the grounder.
-///
-/// # Errors
-///
-/// Returns [`MiniplanError::Ground`] when the goal is unsatisfiable or contains a negated
-/// non-atom, an `imply` or a numeric comparison.
-fn goal(
-    symbols: &Symbols,
-    problem: &Problem,
-) -> Result<(Vec<GroundAtom>, Vec<GroundAtom>), MiniplanError> {
-    let goals: Vec<GoalDescription> = problem
-        .goals()
-        .iter()
-        .filter_map(precondition_to_goal)
-        .collect();
-    let combined = match goals.len() {
-        0 => return Ok((Vec::new(), Vec::new())),
-        1 => goals[0].clone(),
-        _ => GoalDescription::new_and(goals),
-    };
-
-    let dnf = walk_goal_description(&combined, &[])?;
-    let Some(first) = dnf.first() else {
-        return Err(MiniplanError::Ground(
-            "goal is unsatisfiable (False)".into(),
-        ));
-    };
-
-    let resolve = |atoms: &[Atom]| {
-        atoms
-            .iter()
-            .filter_map(|(name, args)| symbols.ground_atom(name, args))
-            .collect()
-    };
-
-    Ok((resolve(&first.pos), resolve(&first.neg)))
+    Ok((static_facts, init))
 }
 
 /// One conjunction of a lifted precondition in DNF.
@@ -335,37 +313,47 @@ impl Scope<'_> {
         }
     }
 
-    /// The pattern of `pred`, or `None` if it lies outside the fact universe (unknown
-    /// predicate, variable or object, or wrong arity).
+    /// The pattern of `pred`.
     ///
     /// # Errors
     ///
-    /// Returns [`MiniplanError::Unsupported`] for a function term.
-    fn pattern(
-        &self,
-        pred: &PredicateAtomicFormula<Term>,
-    ) -> Result<Option<AtomPattern>, MiniplanError> {
-        let Some(&predicate) = self
-            .symbols
-            .predicate_ids
-            .get(&pred.predicate().to_string())
-        else {
-            return Ok(None);
+    /// Returns [`MiniplanError::Unsupported`] for a function term, and
+    /// [`MiniplanError::Ground`] for an undeclared predicate, a wrong arity, an unbound
+    /// variable or an unknown object, as [`Vocabulary::check`] does for ground atoms.
+    fn pattern(&self, pred: &PredicateAtomicFormula<Term>) -> Result<AtomPattern, MiniplanError> {
+        let name = pred.predicate().to_string();
+        let error = |what: String| {
+            let shown = std::iter::once(name.clone())
+                .chain(pred.values().iter().map(|t| term_to_string(t, &[])))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Err(MiniplanError::Ground(format!("{what} in `({shown})`")))
         };
 
-        if self.symbols.predicates[predicate].arity != pred.values().len() {
-            return Ok(None);
+        let Some(&predicate) = self.symbols.predicate_ids.get(&name) else {
+            return error(format!("undeclared predicate `{name}`"));
+        };
+        let arity = self.symbols.predicates[predicate].arity;
+        if arity != pred.values().len() {
+            return error(format!(
+                "`{name}` takes {arity} arguments, not {}",
+                pred.values().len()
+            ));
         }
 
         let mut args = Vec::with_capacity(pred.values().len());
         for term in pred.values() {
             let Some(arg) = self.arg(term)? else {
-                return Ok(None);
+                let shown = term_to_string(term, &[]);
+                return match term {
+                    Term::Variable(_) => error(format!("unbound variable `{shown}`")),
+                    _ => error(format!("unknown object `{shown}`")),
+                };
             };
             args.push(arg);
         }
 
-        Ok(Some(AtomPattern { predicate, args }))
+        Ok(AtomPattern { predicate, args })
     }
 
     /// The two sides of an equality.
@@ -406,9 +394,8 @@ impl Scope<'_> {
             }
             GoalDescription::Not(inner) => match inner.as_ref() {
                 GoalDescription::AtomicFormula(af)
-                | GoalDescription::Literal(
-                    Literal::AtomicFormula(af) | Literal::NotAtomicFormula(af),
-                ) => self.atomic(af, false),
+                | GoalDescription::Literal(Literal::AtomicFormula(af)) => self.atomic(af, false),
+                GoalDescription::Literal(Literal::NotAtomicFormula(af)) => self.atomic(af, true),
                 _ => Err(MiniplanError::Ground(
                     "negation of non-atom in goal not supported".into(),
                 )),
@@ -446,7 +433,6 @@ impl Scope<'_> {
 
     /// The DNF of the atomic formula `af`, or of its negation when `!positive`.
     ///
-    /// An atom outside the fact universe is dropped (true), as the grounder drops it.
     /// Equalities between two objects are decided here; others become constraints.
     ///
     /// # Errors
@@ -473,12 +459,11 @@ impl Scope<'_> {
                 }
             }
             AtomicFormula::Predicate(pred) => {
-                if let Some(pattern) = self.pattern(pred)? {
-                    if positive {
-                        conj.pos.push(pattern);
-                    } else {
-                        conj.neg.push(pattern);
-                    }
+                let pattern = self.pattern(pred)?;
+                if positive {
+                    conj.pos.push(pattern);
+                } else {
+                    conj.neg.push(pattern);
                 }
             }
         }
@@ -508,7 +493,15 @@ fn lift_action(
             .collect(),
     };
 
-    let cost = extract_action_cost(action)?;
+    let cost = match ActionCost::of(action)? {
+        ActionCost::Constant(cost) => cost,
+        ActionCost::Fluent(_) => {
+            return Err(MiniplanError::Unsupported(format!(
+                "action cost from a numeric fluent in action `{}` in lifted planning",
+                **action.symbol()
+            )));
+        }
+    };
     let dnf = scope.dnf(&combined_precondition(action))?;
     let (add, del) = lift_effects(action, &scope)?;
 
@@ -566,13 +559,13 @@ fn parameters(
 
 /// The add and delete patterns of `action`'s effects.
 ///
-/// Atoms outside the fact universe and equality effects are dropped; numeric and object
-/// fluent effects are ignored, as in the grounder.
+/// Equality effects are dropped; numeric and object fluent effects are ignored, as in the
+/// grounder.
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::Unsupported`] for `when` and `forall` effects and function
-/// terms.
+/// terms, and the errors of [`Scope::pattern`].
 fn lift_effects(
     action: &ActionDefinition,
     scope: &Scope<'_>,
@@ -600,9 +593,7 @@ fn lift_effects(
             }
         };
 
-        if let Some(pattern) = scope.pattern(pred)? {
-            target.push(pattern);
-        }
+        target.push(scope.pattern(pred)?);
     }
 
     Ok((add, del))
