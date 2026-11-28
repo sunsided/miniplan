@@ -35,7 +35,7 @@ use crate::search::meet::MeetIndex;
 use crate::search::open_list::{OpenEntry, prefer_forward};
 use crate::search::outcome::{Budget, ParentMap, ROOT_OP, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, regress};
-use crate::search::{Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
 /// Bidirectional Dijkstra's algorithm (cost-aware).
@@ -70,12 +70,6 @@ impl Planner for BiDij {
 
     fn describe(&self) -> &'static str {
         "Bidirectional Dijkstra (cost-aware)"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::ACTION_COSTS
     }
 
     /// Runs bidirectional Dijkstra on `task`.

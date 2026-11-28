@@ -572,19 +572,13 @@ impl App {
             }
         };
 
-        let heuristic = self
-            .heuristic_enabled
-            .then(|| self.heuristics[self.selected_heuristic].name.clone());
         let mut config = PlannerConfig::default();
-        if let Some(name) = &heuristic {
-            config.opts.insert("heuristic".to_owned(), name.clone());
+        if self.heuristic_enabled {
+            let name = self.heuristics[self.selected_heuristic].name.clone();
+            config.opts.insert("heuristic".to_owned(), name);
         }
 
-        Some(PlannerChoice {
-            kind,
-            heuristic,
-            config,
-        })
+        Some(PlannerChoice { kind, config })
     }
 
     /// Parses the timeout, node budget and memory limit fields; an empty field means no
@@ -967,7 +961,6 @@ mod tests {
         app.selected_heuristic = 1;
         let astar = app.planner_choice().expect("astar is valid");
         assert_eq!(astar.kind, PlannerKind::Astar);
-        assert_eq!(astar.heuristic.as_deref(), Some("hadd"));
         assert_eq!(
             astar.config.opts.get("heuristic").map(String::as_str),
             Some("hadd")
@@ -976,7 +969,6 @@ mod tests {
         select_planner(&mut app, "bfs");
         let bfs = app.planner_choice().expect("bfs is valid");
         assert!(!app.heuristic_enabled);
-        assert_eq!(bfs.heuristic, None);
         assert!(bfs.config.opts.is_empty());
     }
 

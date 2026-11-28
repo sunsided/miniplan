@@ -33,9 +33,7 @@ use crate::search::meet::MeetIndex;
 use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
 use crate::search::outcome::{Budget, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
-use crate::search::{
-    Heuristic, Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats,
-};
+use crate::search::{Heuristic, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
 /// Index of the heap ordered by `f = g + h` in an NBS [`Frontier`]. Picks expansions.
@@ -87,12 +85,6 @@ impl Planner for Nbs {
 
     fn describe(&self) -> &'static str {
         "Near-Optimal Bidirectional Search (Chen et al. 2017)"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::ACTION_COSTS
     }
 
     /// Runs NBS on `task`.

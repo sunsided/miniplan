@@ -19,7 +19,7 @@ use crate::search::outcome::{
     Budget, ParentMap, ROOT_OP, plan_through, reject_conditional_effects,
 };
 use crate::search::regression::{Subgoal, can_regress, regress};
-use crate::search::{Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats, Task};
+use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 use crate::task::State;
 
 /// Bidirectional breadth-first search (uniform-cost).
@@ -54,10 +54,6 @@ impl Planner for BibfsUc {
 
     fn describe(&self) -> &'static str {
         "Bidirectional BFS (uniform-cost, not cost-aware)"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS
     }
 
     /// Runs bidirectional breadth-first search on `task`.

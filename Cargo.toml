@@ -16,7 +16,6 @@ categories = ["algorithms", "artificial-intelligence", "science"]
 [workspace.dependencies]
 anyhow = "1"
 assert_cmd = "2"
-bitflags = "2"
 clap = { version = "4", features = ["derive"] }
 fixedbitset = "0.5"
 heuristic-search = "0.4"

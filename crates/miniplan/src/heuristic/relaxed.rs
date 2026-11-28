@@ -11,7 +11,7 @@ use fixedbitset::FixedBitSet;
 
 use crate::search::HValue;
 use crate::search::Heuristic;
-use crate::task::{FactId, OpId, Operator, State, Task};
+use crate::task::{FactId, Operator, State, Task};
 
 /// The h^add heuristic (Bonet & Geffner, 2001).
 ///
@@ -110,12 +110,6 @@ impl Heuristic for HFF {
         }
 
         HValue(extract_relaxed_plan_cost(task, &rpg))
-    }
-
-    fn preferred_ops(&self, _task: &Task, _state: &State) -> &[OpId] {
-        /// h^FF computes no preferred operators yet, so every state gets this empty list.
-        static EMPTY: [OpId; 0] = [];
-        &EMPTY
     }
 }
 

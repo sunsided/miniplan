@@ -39,9 +39,7 @@ use crate::search::meet::MeetIndex;
 use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
 use crate::search::outcome::{Budget, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
-use crate::search::{
-    Heuristic, Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats,
-};
+use crate::search::{Heuristic, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
 /// Index of the heap ordered by `b = 2g + h - h_opposite` in a BAE* [`Frontier`]. Picks
@@ -98,12 +96,6 @@ impl Planner for Bae {
 
     fn describe(&self) -> &'static str {
         "Bidirectional A* with Error (BAE*, Sadhukhan 2013)"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::ACTION_COSTS
     }
 
     /// Runs BAE* on `task`.

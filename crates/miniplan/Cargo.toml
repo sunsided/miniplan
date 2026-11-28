@@ -19,7 +19,6 @@ fixedbitset.workspace = true
 rustc-hash.workspace = true
 indexmap.workspace = true
 memory-stats.workspace = true
-bitflags.workspace = true
 heuristic-search.workspace = true
 width-search.workspace = true
 

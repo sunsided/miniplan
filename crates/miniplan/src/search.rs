@@ -27,8 +27,8 @@
 //! # Planner traits
 //!
 //! The [`Planner`] trait defines the interface all planners implement.
-//! Each planner reports its [`PlannerCapabilities`] and can solve a [`Task`].
-//! within given [`SearchLimits`], returning a [`SearchOutcome`].
+//! Each planner solves a [`Task`] within given [`SearchLimits`], returning a
+//! [`SearchOutcome`].
 
 mod astar;
 mod bae;
@@ -47,8 +47,6 @@ mod regression;
 mod test_support;
 
 use std::time::Duration;
-
-use bitflags::bitflags;
 
 use crate::error::MiniplanError;
 use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HMax, HZero};
@@ -109,39 +107,6 @@ impl PartialOrd for HValue {
 impl std::hash::Hash for HValue {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.0.to_bits().hash(state);
-    }
-}
-
-bitflags! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    /// Capability flags describing what features a planner supports.
-    ///
-    /// Use bitwise operations to combine flags when checking if a planner
-    /// can handle a given task.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use miniplan::search::PlannerCapabilities;
-    ///
-    /// let caps = PlannerCapabilities::CLASSICAL | PlannerCapabilities::ACTION_COSTS;
-    /// assert!(caps.contains(PlannerCapabilities::CLASSICAL));
-    /// ```
-    pub struct PlannerCapabilities: u32 {
-        /// Classical STRIPS planning (positive preconditions, add/delete effects).
-        const CLASSICAL           = 1 << 0;
-        /// Negative preconditions (NOT predicates).
-        const NEGATIVE_PRECONDS   = 1 << 1;
-        /// Disjunctive preconditions or effects.
-        const DISJUNCTIVE         = 1 << 2;
-        /// Quantified preconditions (forall, exists).
-        const QUANTIFIED_PRECONS  = 1 << 3;
-        /// Conditional effects (when ... then ...).
-        const CONDITIONAL_EFFECTS = 1 << 4;
-        /// Action costs (non-uniform cost planning).
-        const ACTION_COSTS        = 1 << 5;
-        /// Guarantees optimal (minimum-cost) plans.
-        const OPTIMAL             = 1 << 6;
     }
 }
 
@@ -232,12 +197,6 @@ pub trait Heuristic: Send + Sync {
 
     /// Estimate the cost from `state` to the goal in `task`.
     fn estimate(&self, task: &Task, state: &State) -> HValue;
-
-    /// Return preferred operators for the current state (used by some planners).
-    /// The default implementation returns an empty slice.
-    fn preferred_ops(&self, _task: &Task, _state: &State) -> &[OpId] {
-        &[]
-    }
 }
 
 /// A search algorithm that can solve a planning task.
@@ -248,11 +207,6 @@ pub trait Planner: Send {
     /// A short description of the algorithm.
     fn describe(&self) -> &'static str {
         ""
-    }
-
-    /// The capabilities this planner supports.
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
     }
 
     /// Solve the given `task` within the specified `limits`.
@@ -270,7 +224,7 @@ pub trait Planner: Send {
 
 /// A search algorithm that solves a [`LiftedTask`] without grounding it.
 ///
-/// The lifted counterpart of [`Planner`]: the same names, capabilities and outcomes, but the
+/// The lifted counterpart of [`Planner`]: the same names and outcomes, but the
 /// input is the lifted task built by [`lift`](crate::lifted::lift). Its plans name every step
 /// in the grounder's format and carry no [`OpId`]s.
 pub trait LiftedPlanner: Send {
@@ -280,11 +234,6 @@ pub trait LiftedPlanner: Send {
     /// A short description of the algorithm.
     fn describe(&self) -> &'static str {
         ""
-    }
-
-    /// The capabilities this planner supports.
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
     }
 
     /// Solve the given `task` within the specified `limits`.
@@ -315,8 +264,6 @@ pub struct RegisteredPlanner {
     pub name: &'static str,
     /// Short description of the algorithm.
     pub description: &'static str,
-    /// Capability flags.
-    pub capabilities: PlannerCapabilities,
     /// Factory function that constructs a [`Planner`] instance.
     pub factory: PlannerFactory,
 }
@@ -327,8 +274,6 @@ pub struct RegisteredLiftedPlanner {
     pub name: &'static str,
     /// Short description of the algorithm.
     pub description: &'static str,
-    /// Capability flags.
-    pub capabilities: PlannerCapabilities,
     /// Factory function that constructs a [`LiftedPlanner`] instance.
     pub factory: LiftedPlannerFactory,
 }
@@ -340,32 +285,18 @@ pub type LiftedPlannerFactory = std::sync::Arc<
     dyn Fn(&PlannerConfig) -> Result<Box<dyn LiftedPlanner>, MiniplanError> + Send + Sync,
 >;
 
-/// A heuristic registered in the [`Registry`].
-pub struct RegisteredHeuristic {
-    /// Unique name used to look up this heuristic.
-    pub name: &'static str,
-    /// Factory function that constructs a [`Heuristic`] instance.
-    pub factory: HeuristicFactory,
-}
-
 /// A factory function type for constructing a [`Planner`].
 ///
 /// Takes a [`PlannerConfig`] and returns a boxed planner or an error.
 pub type PlannerFactory =
     std::sync::Arc<dyn Fn(&PlannerConfig) -> Result<Box<dyn Planner>, MiniplanError> + Send + Sync>;
 
-/// A factory function type for constructing a [`Heuristic`].
-///
-/// Takes a [`PlannerConfig`] and returns a boxed heuristic or an error.
-pub type HeuristicFactory = std::sync::Arc<
-    dyn Fn(&PlannerConfig) -> Result<Box<dyn Heuristic>, MiniplanError> + Send + Sync,
->;
-
-/// A registry of planners and heuristics.
+/// A registry of planners.
 ///
 /// Use [`Registry::with_builtins`] to create a registry with all built-in
 /// algorithms, then add custom ones with [`register_planner`](Self::register_planner)
-/// and [`register_heuristic`](Self::register_heuristic).
+/// and [`register_lifted_planner`](Self::register_lifted_planner). The heuristics are
+/// fixed; [`Registry::heuristics`] lists their names.
 pub struct Registry {
     /// Registered planners by [`RegisteredPlanner::name`]. A later registration under the
     /// same name replaces the earlier one.
@@ -373,9 +304,6 @@ pub struct Registry {
     /// Registered lifted planners by [`RegisteredLiftedPlanner::name`]. A later registration
     /// under the same name replaces the earlier one.
     lifted_planners: rustc_hash::FxHashMap<String, RegisteredLiftedPlanner>,
-    /// Registered heuristics by [`RegisteredHeuristic::name`]. A later registration under
-    /// the same name replaces the earlier one.
-    heuristics: rustc_hash::FxHashMap<String, RegisteredHeuristic>,
 }
 
 impl Registry {
@@ -385,20 +313,17 @@ impl Registry {
         let mut r = Self {
             planners: rustc_hash::FxHashMap::default(),
             lifted_planners: rustc_hash::FxHashMap::default(),
-            heuristics: rustc_hash::FxHashMap::default(),
         };
         r.register_builtins();
         r
     }
 
-    /// Registers every built-in planner and heuristic.
+    /// Registers every built-in planner.
     fn register_builtins(&mut self) {
         self.register_builtin_planners();
         for planner in lifted::builtin_lifted_planners() {
             self.register_lifted_planner(planner);
         }
-
-        self.register_builtin_heuristics();
     }
 
     /// Registers the built-in unidirectional planners, then the bidirectional ones, then the
@@ -407,26 +332,18 @@ impl Registry {
         self.register_planner(RegisteredPlanner {
             name: "bfs",
             description: "Breadth-first search",
-            capabilities: PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS,
             factory: std::sync::Arc::new(|_cfg| Ok(Box::new(Bfs::new()))),
         });
 
         self.register_planner(RegisteredPlanner {
             name: "astar",
             description: "A* search with pluggable heuristic",
-            capabilities: PlannerCapabilities::CLASSICAL
-                | PlannerCapabilities::NEGATIVE_PRECONDS
-                | PlannerCapabilities::CONDITIONAL_EFFECTS
-                | PlannerCapabilities::ACTION_COSTS,
             factory: std::sync::Arc::new(|cfg| Ok(Box::new(Astar::new(heuristic_option(cfg)?)))),
         });
 
         self.register_planner(RegisteredPlanner {
             name: "gbfs",
             description: "Greedy best-first search",
-            capabilities: PlannerCapabilities::CLASSICAL
-                | PlannerCapabilities::NEGATIVE_PRECONDS
-                | PlannerCapabilities::CONDITIONAL_EFFECTS,
             factory: std::sync::Arc::new(|cfg| Ok(Box::new(Gbfs::new(heuristic_option(cfg)?)))),
         });
 
@@ -435,9 +352,6 @@ impl Registry {
         self.register_planner(RegisteredPlanner {
             name: "pop",
             description: "Partial-order causal-link planner (plan-space search)",
-            capabilities: PlannerCapabilities::CLASSICAL
-                | PlannerCapabilities::NEGATIVE_PRECONDS
-                | PlannerCapabilities::ACTION_COSTS,
             factory: std::sync::Arc::new(|cfg| {
                 let ranking = match cfg.opts.get("heuristic") {
                     None => PopRanking::default(),
@@ -450,47 +364,29 @@ impl Registry {
 
     /// Registers the built-in bidirectional planners.
     fn register_bidirectional_planners(&mut self) {
-        let cost_aware = PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::ACTION_COSTS;
-
         self.register_planner(RegisteredPlanner {
             name: "bibfs-uc",
             description: "Bidirectional BFS (uniform-cost, not cost-aware)",
-            capabilities: PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS,
             factory: std::sync::Arc::new(|_cfg| Ok(Box::new(BibfsUc::new()))),
         });
 
         self.register_planner(RegisteredPlanner {
             name: "bidij",
             description: "Bidirectional Dijkstra (cost-aware)",
-            capabilities: cost_aware,
             factory: std::sync::Arc::new(|_cfg| Ok(Box::new(BiDij::new()))),
         });
 
         self.register_planner(RegisteredPlanner {
             name: "nbs",
             description: "Near-Optimal Bidirectional Search (Chen et al. 2017)",
-            capabilities: cost_aware,
             factory: std::sync::Arc::new(|cfg| Ok(Box::new(Nbs::new(heuristic_option(cfg)?)))),
         });
 
         self.register_planner(RegisteredPlanner {
             name: "bae",
             description: "Bidirectional A* with Error (BAE*, Sadhukhan 2013)",
-            capabilities: cost_aware,
             factory: std::sync::Arc::new(|cfg| Ok(Box::new(Bae::new(heuristic_option(cfg)?)))),
         });
-    }
-
-    /// Registers the built-in heuristics under their command-line names.
-    fn register_builtin_heuristics(&mut self) {
-        for (name, make) in BUILTIN_HEURISTICS {
-            self.register_heuristic(RegisteredHeuristic {
-                name,
-                factory: std::sync::Arc::new(move |_cfg| Ok(make())),
-            });
-        }
     }
 
     /// Register a planner in this registry.
@@ -501,11 +397,6 @@ impl Registry {
     /// Register a lifted planner in this registry.
     pub fn register_lifted_planner(&mut self, r: RegisteredLiftedPlanner) {
         self.lifted_planners.insert(r.name.to_owned(), r);
-    }
-
-    /// Register a heuristic in this registry.
-    pub fn register_heuristic(&mut self, r: RegisteredHeuristic) {
-        self.heuristics.insert(r.name.to_owned(), r);
     }
 
     /// Build a planner instance by name.
@@ -523,25 +414,6 @@ impl Registry {
             .planners
             .get(name)
             .ok_or_else(|| MiniplanError::InvalidPlanner(name.to_owned()))?;
-
-        (registered.factory)(cfg)
-    }
-
-    /// Build a heuristic instance by name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`MiniplanError::InvalidHeuristic`] if no heuristic is registered under
-    /// `name`, or whatever error the heuristic's factory returns for `cfg`.
-    pub fn build_heuristic(
-        &self,
-        name: &str,
-        cfg: &PlannerConfig,
-    ) -> Result<Box<dyn Heuristic>, MiniplanError> {
-        let registered = self
-            .heuristics
-            .get(name)
-            .ok_or_else(|| MiniplanError::InvalidHeuristic(name.to_owned()))?;
 
         (registered.factory)(cfg)
     }
@@ -575,9 +447,10 @@ impl Registry {
         self.lifted_planners.values()
     }
 
-    /// Iterate over all registered heuristics.
-    pub fn heuristics(&self) -> impl Iterator<Item = &RegisteredHeuristic> {
-        self.heuristics.values()
+    /// The names of the heuristics the built-in heuristic planners accept, in a fixed
+    /// order.
+    pub fn heuristics(&self) -> impl Iterator<Item = &'static str> {
+        BUILTIN_HEURISTICS.iter().map(|(name, _)| *name)
     }
 }
 
@@ -586,8 +459,8 @@ type MakeHeuristic = fn() -> Box<dyn Heuristic>;
 
 /// The built-in heuristics by command-line name, with a constructor for each.
 ///
-/// The registry registers exactly these, and the built-in heuristic planners accept exactly
-/// these names (see [`heuristic_option`]).
+/// [`Registry::heuristics`] lists exactly these, and the built-in heuristic planners accept
+/// exactly these names (see [`heuristic_option`]).
 const BUILTIN_HEURISTICS: [(&str, MakeHeuristic); 6] = [
     ("blind", || Box::new(BlindHeuristic)),
     ("goal-count", || Box::new(GoalCountHeuristic)),
@@ -780,22 +653,7 @@ pub enum PlannerKind {
 
 impl std::fmt::Display for PlannerKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PlannerKind::Bfs => write!(f, "bfs"),
-            PlannerKind::Astar => write!(f, "astar"),
-            PlannerKind::Gbfs => write!(f, "gbfs"),
-            PlannerKind::BibfsUc => write!(f, "bibfs-uc"),
-            PlannerKind::BiDij => write!(f, "bidij"),
-            PlannerKind::Nbs => write!(f, "nbs"),
-            PlannerKind::Bae => write!(f, "bae"),
-            PlannerKind::Pop => write!(f, "pop"),
-            PlannerKind::LiftedBfs => write!(f, "lifted-bfs"),
-            PlannerKind::LiftedGbfs => write!(f, "lifted-gbfs"),
-            PlannerKind::LiftedAstar => write!(f, "lifted-astar"),
-            PlannerKind::LiftedIw => write!(f, "lifted-iw"),
-            PlannerKind::LiftedSiw => write!(f, "lifted-siw"),
-            PlannerKind::LiftedBfws => write!(f, "lifted-bfws"),
-        }
+        f.write_str(self.name())
     }
 }
 
@@ -803,30 +661,38 @@ impl std::str::FromStr for PlannerKind {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "bfs" => Ok(PlannerKind::Bfs),
-            "astar" => Ok(PlannerKind::Astar),
-            "gbfs" => Ok(PlannerKind::Gbfs),
-            "bibfs-uc" => Ok(PlannerKind::BibfsUc),
-            "bidij" => Ok(PlannerKind::BiDij),
-            "nbs" => Ok(PlannerKind::Nbs),
-            "bae" => Ok(PlannerKind::Bae),
-            "pop" => Ok(PlannerKind::Pop),
-            "lifted-bfs" => Ok(PlannerKind::LiftedBfs),
-            "lifted-gbfs" => Ok(PlannerKind::LiftedGbfs),
-            "lifted-astar" => Ok(PlannerKind::LiftedAstar),
-            "lifted-iw" => Ok(PlannerKind::LiftedIw),
-            "lifted-siw" => Ok(PlannerKind::LiftedSiw),
-            "lifted-bfws" => Ok(PlannerKind::LiftedBfws),
-            _ => Err(format!(
-                "unknown planner: {s} (expected one of: bfs, astar, gbfs, bibfs-uc, bidij, nbs, bae, pop, \
-                 lifted-bfs, lifted-gbfs, lifted-astar, lifted-iw, lifted-siw, lifted-bfws)"
-            )),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name() == s)
+            .ok_or_else(|| {
+                let names: Vec<&str> = Self::ALL.iter().map(Self::name).collect();
+                format!(
+                    "unknown planner: {s} (expected one of: {})",
+                    names.join(", ")
+                )
+            })
     }
 }
 
 impl PlannerKind {
+    /// Every planner kind, grounded ones first.
+    pub const ALL: [PlannerKind; 14] = [
+        PlannerKind::Bfs,
+        PlannerKind::Astar,
+        PlannerKind::Gbfs,
+        PlannerKind::BibfsUc,
+        PlannerKind::BiDij,
+        PlannerKind::Nbs,
+        PlannerKind::Bae,
+        PlannerKind::Pop,
+        PlannerKind::LiftedBfs,
+        PlannerKind::LiftedGbfs,
+        PlannerKind::LiftedAstar,
+        PlannerKind::LiftedIw,
+        PlannerKind::LiftedSiw,
+        PlannerKind::LiftedBfws,
+    ];
+
     /// Returns the registry name for this planner kind.
     #[must_use]
     pub fn name(&self) -> &'static str {
@@ -877,8 +743,6 @@ impl PlannerKind {
 pub struct PlannerChoice {
     /// The planner to use.
     pub kind: PlannerKind,
-    /// Optional heuristic name (used by heuristic-driven planners).
-    pub heuristic: Option<String>,
     /// Configuration options passed to the planner factory.
     pub config: PlannerConfig,
 }
@@ -889,7 +753,6 @@ impl PlannerChoice {
     pub fn new(kind: PlannerKind) -> Self {
         Self {
             kind,
-            heuristic: None,
             config: PlannerConfig::default(),
         }
     }

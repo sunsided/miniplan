@@ -9,9 +9,7 @@ use rustc_hash::FxHashSet;
 use crate::error::MiniplanError;
 use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
-use crate::search::{
-    HValue, Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats,
-};
+use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
 /// An open GBFS node. Ordered by [`GbfsNode::h_score`] only, smallest first.
@@ -112,12 +110,6 @@ impl Planner for Gbfs {
 
     fn describe(&self) -> &'static str {
         "Greedy best-first search"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::CONDITIONAL_EFFECTS
     }
 
     /// Runs greedy best-first search on `task`. Never fails.

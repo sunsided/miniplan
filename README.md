@@ -206,7 +206,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let choice = PlannerChoice {
         kind: PlannerKind::Astar,
-        heuristic: Some("hff".to_owned()),
         config,
     };
 

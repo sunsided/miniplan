@@ -123,14 +123,16 @@ fn builtin_registry_lists_all_planners_and_heuristics() {
     assert_eq!(lifted, expected_lifted);
 
     let task = walk_task();
-    let config = PlannerConfig::default();
-    for registered in registry.heuristics() {
-        let heuristic = registry
-            .build_heuristic(registered.name, &config)
+    for name in registry.heuristics() {
+        let mut config = PlannerConfig::default();
+        config.opts.insert("heuristic".to_owned(), name.to_owned());
+        let mut astar = registry
+            .build_planner("astar", &config)
             .expect("listed heuristic builds");
-        assert_ne!(heuristic.name(), "");
-        assert!(heuristic.estimate(&task, &task.init).is_finite());
-        assert_eq!(heuristic.preferred_ops(&task, &task.init).len(), 0);
+        let outcome = astar
+            .solve(&task, &SearchLimits::default())
+            .expect("solves");
+        assert!(matches!(outcome, SearchOutcome::Plan(..)), "{name}");
     }
 }
 
@@ -144,8 +146,12 @@ fn registry_rejects_unknown_names() {
         registry.build_planner("dfs", &config),
         Err(MiniplanError::InvalidPlanner(name)) if name == "dfs"
     ));
+    let mut magic = PlannerConfig::default();
+    magic
+        .opts
+        .insert("heuristic".to_owned(), "h-magic".to_owned());
     assert!(matches!(
-        registry.build_heuristic("h-magic", &config),
+        registry.build_planner("astar", &magic),
         Err(MiniplanError::InvalidHeuristic(name)) if name == "h-magic"
     ));
     assert!(matches!(
@@ -289,7 +295,7 @@ fn heuristic_planners_use_chosen_heuristic() {
     assert!((astar_hmax.plan_cost - 11.0).abs() < 1e-9, "{astar_hmax:?}");
 }
 
-/// Every built planner has a name, a description and capabilities.
+/// Every built planner has a name and a description.
 #[test]
 fn built_planners_describe_themselves() {
     let registry = Registry::with_builtins();
@@ -300,7 +306,6 @@ fn built_planners_describe_themselves() {
             .expect("built-in planner builds");
         assert_ne!(planner.name(), "", "{kind}");
         assert_ne!(planner.describe(), "", "{kind}");
-        assert!(!planner.capabilities().is_empty(), "{kind}");
     }
 
     for kind in LIFTED_KINDS {
@@ -309,7 +314,6 @@ fn built_planners_describe_themselves() {
             .expect("built-in lifted planner builds");
         assert_eq!(planner.name(), kind.name());
         assert_ne!(planner.describe(), "", "{kind}");
-        assert!(!planner.capabilities().is_empty(), "{kind}");
     }
 }
 
