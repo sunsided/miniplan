@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/sunsided/miniplan/compare/v0.3.0...v0.4.0) - 2026-11-28
+
+### Added
+
+- Add warehouse and large logistics examples for lifted planning
+- Add lifted planners on the heuristic-search and width-search crates
+- Add a lifted task model and successor generator
+- Add the partial-order planner pop
+- Add partial orders to plans
+
+### Changed
+
+- Explain why the partial-order example needs only one pass
+- Show partial-order plans in the examples
+- Make the scrambled eight puzzle solvable again
+- Document how far a search can overrun its time budget
+- State the lifted join invariants the relaxed costs rely on
+- Document and benchmark the lifted planners
+- Make plan step operator ids optional
+- Keep partial plans unchanged when an ordering is refused
+- Rank negative open conditions by their cheapest deleter
+- Document why the relaxed exploration's sweep cap is safe
+- Benchmark the bidirectional heuristic planners
+- Keep built-in heuristic names and constructors in one table
+- Pin the NBS/BAE* open-list regression in a fixed test
+- Make NBS and BAE* optimal with admissible heuristics
+- Reject action costs that are not whole numbers
+- Count generated nodes in BibfsUc
+- Honor the chosen heuristic in astar and gbfs
+
+### Fixed
+
+- Fix equality handling in grounded preconditions
+
+### Removed
+
+- Drop conditional effects whose condition can never hold
+
 ## [0.3.0](https://github.com/sunsided/miniplan/compare/v0.2.0...v0.3.0) - 2026-11-22
 
 ### Added
