@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.4.1...miniplan-cli-v0.5.0) - 2026-11-28
+
+### Changed
+
+- Keep the TUI from stacking solver threads
+- Read quantifiers, `when` disjunctions and fluent costs exactly
+
+### Removed
+
+- Remove unused capabilities, heuristic registry and preferred_ops
+
 ## [0.4.1](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.4.0...miniplan-cli-v0.4.1) - 2026-11-28
 
 ### Changed
