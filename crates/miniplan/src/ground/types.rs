@@ -12,7 +12,7 @@ use crate::task::{Object, TypeHierarchy};
 ///
 /// Variable names keep their leading `?` so they match the `Display` form of
 /// `pddl::Variable`.
-pub(super) type Binding = (String, String);
+pub(crate) type Binding = (String, String);
 
 /// Builds the [`TypeHierarchy`] declared in the domain's `:types` section.
 ///
@@ -21,7 +21,7 @@ pub(super) type Binding = (String, String);
 /// `object`): some PDDL parsers produce such self-loops for declarations like
 /// `(:types location disc peg - location)`, where `location` itself ends up
 /// with supertype `location`.
-pub(super) fn extract_types(domain: &Domain) -> TypeHierarchy {
+pub(crate) fn extract_types(domain: &Domain) -> TypeHierarchy {
     let mut hierarchy = TypeHierarchy::new();
     hierarchy.add_type("object".to_owned(), None);
 
@@ -45,7 +45,7 @@ pub(super) fn extract_types(domain: &Domain) -> TypeHierarchy {
 /// Order is first-declaration order and duplicates are dropped; when a name is
 /// declared twice, the type of its first declaration wins. The order matters
 /// because it fixes the order of grounded facts and operators.
-pub(super) fn extract_objects(domain: &Domain, problem: &Problem) -> Vec<Object> {
+pub(crate) fn extract_objects(domain: &Domain, problem: &Problem) -> Vec<Object> {
     let mut objects: IndexMap<String, String> = IndexMap::new();
     let declarations = domain.constants().iter().chain(problem.objects().iter());
 
@@ -63,7 +63,7 @@ pub(super) fn extract_objects(domain: &Domain, problem: &Problem) -> Vec<Object>
 
 /// Returns the names of all objects whose type is `type_name` or one of its
 /// subtypes, in object order.
-pub(super) fn objects_of_type<'a>(
+pub(crate) fn objects_of_type<'a>(
     objects: &'a [Object],
     type_name: &str,
     types: &'a TypeHierarchy,
@@ -139,7 +139,7 @@ pub(super) fn advance_odometer(indices: &mut [usize], limits: &[usize]) -> bool 
 ///
 /// `(either a b ...)` collapses to its first member `a`; an empty `either`
 /// becomes `object`.
-pub(super) fn type_to_string(t: &Type) -> String {
+pub(crate) fn type_to_string(t: &Type) -> String {
     match t {
         Type::Exactly(pt) => pt.to_string(),
         Type::EitherOf(pts) => pts

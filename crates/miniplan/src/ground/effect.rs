@@ -54,7 +54,7 @@ pub(super) fn extract_effects(
                 }
             }
             ConditionalEffect::When(when) => {
-                conditional.push(ground_when_effect(when, bindings, task)?);
+                conditional.extend(ground_when_effect(when, bindings, task)?);
             }
         }
     }
@@ -65,7 +65,8 @@ pub(super) fn extract_effects(
 /// Grounds a `(when condition effect)` into a [`CondEffect`].
 ///
 /// A disjunctive condition is flattened into one conjunction of all its
-/// literals; an unsatisfiable condition becomes the always-true condition.
+/// literals. An unsatisfiable condition (such as a false equality under
+/// `bindings`) can never fire, so it yields no conditional effect at all.
 ///
 /// # Errors
 ///
@@ -75,13 +76,13 @@ fn ground_when_effect(
     when: &WhenConditionalEffect,
     bindings: &[Binding],
     task: &Task,
-) -> Result<CondEffect, MiniplanError> {
+) -> Result<Option<CondEffect>, MiniplanError> {
     let cond_literals = walk_goal_description(&when.condition, bindings)?;
-    let (cond_pos, cond_neg) = if cond_literals.is_empty() {
-        (State::new(task.num_facts()), State::new(task.num_facts()))
-    } else {
-        build_state_from_literals(&merge_literal_sets(&cond_literals), task)
-    };
+    if cond_literals.is_empty() {
+        return Ok(None);
+    }
+
+    let (cond_pos, cond_neg) = build_state_from_literals(&merge_literal_sets(&cond_literals), task);
 
     let mut add = State::new(task.num_facts());
     let mut del = State::new(task.num_facts());
@@ -89,12 +90,12 @@ fn ground_when_effect(
         apply_plain_effect(&pe, bindings, task, &mut add, &mut del);
     }
 
-    Ok(CondEffect {
+    Ok(Some(CondEffect {
         cond_pos,
         cond_neg,
         add,
         del,
-    })
+    }))
 }
 
 /// Returns the primitive effects of a `when` effect body as a list.
@@ -144,4 +145,31 @@ fn merge_literal_sets(sets: &[LiteralSet]) -> LiteralSet {
     }
 
     merged
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ground::ground;
+    use crate::pddl_io::load_combined_str;
+
+    /// Regression: a `when` whose condition is false under the binding (here
+    /// `(not (= ?x ?y))` with `?x = ?y`) used to fire unconditionally, because an
+    /// unsatisfiable condition became the always-true one.
+    #[test]
+    fn unsatisfiable_when_condition_yields_no_effect() {
+        let (domain, problem) = load_combined_str(
+            "(define (domain w) (:requirements :strips :equality :conditional-effects)
+               (:predicates (p) (q ?x))
+               (:action a :parameters (?x ?y) :precondition (p)
+                  :effect (when (and (p) (not (= ?x ?y))) (q ?x))))
+             (define (problem w1) (:domain w) (:objects o1 o2) (:init (p)) (:goal (q o1)))",
+        )
+        .expect("source parses");
+        let task = ground(&domain, &problem).expect("grounds");
+
+        for op in &task.operators {
+            let same = op.name == "a(o1,o1)" || op.name == "a(o2,o2)";
+            assert_eq!(op.conditional.is_empty(), same, "{}", op.name);
+        }
+    }
 }

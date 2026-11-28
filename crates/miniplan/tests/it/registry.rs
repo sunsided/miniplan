@@ -11,7 +11,7 @@ use miniplan::search::{
 };
 use miniplan::task::Task;
 
-/// Every built-in planner kind.
+/// Every built-in grounded planner kind.
 const KINDS: [PlannerKind; 8] = [
     PlannerKind::Bfs,
     PlannerKind::Astar,
@@ -22,6 +22,21 @@ const KINDS: [PlannerKind; 8] = [
     PlannerKind::Bae,
     PlannerKind::Pop,
 ];
+
+/// Every built-in lifted planner kind.
+const LIFTED_KINDS: [PlannerKind; 6] = [
+    PlannerKind::LiftedBfs,
+    PlannerKind::LiftedGbfs,
+    PlannerKind::LiftedAstar,
+    PlannerKind::LiftedIw,
+    PlannerKind::LiftedSiw,
+    PlannerKind::LiftedBfws,
+];
+
+/// Every built-in planner kind, grounded and lifted.
+fn all_kinds() -> impl Iterator<Item = PlannerKind> {
+    KINDS.into_iter().chain(LIFTED_KINDS)
+}
 
 /// Every valid value of the `heuristic` option.
 const HEURISTIC_OPTIONS: [&str; 6] = ["hadd", "hmax", "hff", "blind", "goal-count", "zero"];
@@ -75,9 +90,10 @@ fn plan_len(solver: &Solver, task: &Task, choice: &PlannerChoice) -> usize {
 /// `Display`, `name()` and `FromStr` agree for every planner kind.
 #[test]
 fn planner_kind_names_round_trip() {
-    for kind in KINDS {
+    for kind in all_kinds() {
         assert_eq!(kind.to_string(), kind.name());
         assert_eq!(kind.name().parse::<PlannerKind>(), Ok(kind));
+        assert_eq!(kind.is_lifted(), LIFTED_KINDS.contains(&kind), "{kind}");
     }
 }
 
@@ -89,7 +105,7 @@ fn unknown_planner_kind_lists_valid_names() {
         .expect_err("dfs is not a planner");
 
     assert!(err.contains("unknown planner: dfs"), "{err}");
-    for kind in KINDS {
+    for kind in all_kinds() {
         assert!(err.contains(kind.name()), "{err} lacks {}", kind.name());
     }
 }
@@ -100,8 +116,11 @@ fn builtin_registry_lists_all_planners_and_heuristics() {
     let registry = Registry::with_builtins();
     let planners: HashSet<&str> = registry.planners().map(|p| p.name).collect();
     let expected: HashSet<&str> = KINDS.iter().map(PlannerKind::name).collect();
+    let lifted: HashSet<&str> = registry.lifted_planners().map(|p| p.name).collect();
+    let expected_lifted: HashSet<&str> = LIFTED_KINDS.iter().map(PlannerKind::name).collect();
 
     assert_eq!(planners, expected);
+    assert_eq!(lifted, expected_lifted);
 
     let task = walk_task();
     let config = PlannerConfig::default();
@@ -129,6 +148,60 @@ fn registry_rejects_unknown_names() {
         registry.build_heuristic("h-magic", &config),
         Err(MiniplanError::InvalidHeuristic(name)) if name == "h-magic"
     ));
+    assert!(matches!(
+        registry.build_lifted_planner("bfs", &config),
+        Err(MiniplanError::InvalidPlanner(name)) if name == "bfs"
+    ));
+    assert!(matches!(
+        registry.build_planner("lifted-bfs", &config),
+        Err(MiniplanError::InvalidPlanner(name)) if name == "lifted-bfs"
+    ));
+}
+
+/// Every planner, grounded or lifted, solves the 2-step walk through
+/// [`Solver::solve_pddl`], with every valid `heuristic` option.
+#[test]
+fn solve_pddl_dispatches_every_planner_kind() {
+    let solver = Solver::new();
+    let (domain, problem) = load_combined_str(WALK).expect("fixture parses");
+
+    for kind in all_kinds() {
+        for option in HEURISTIC_OPTIONS {
+            let mut choice = PlannerChoice::new(kind);
+            choice
+                .config
+                .opts
+                .insert("heuristic".to_owned(), option.to_owned());
+
+            let outcome = solver
+                .solve_pddl(&domain, &problem, &choice, &SearchLimits::default())
+                .expect("solve runs");
+            let SearchOutcome::Plan(plan, stats) = outcome else {
+                panic!("{kind} with {option} found no plan: {outcome:?}");
+            };
+            assert_eq!(plan.len(), 2, "{kind} with {option}");
+            assert_eq!(stats.plan_length, 2, "{kind} with {option}");
+        }
+    }
+}
+
+/// The width planners take a `width` option of 1 or 2 and reject anything else.
+#[test]
+fn width_planners_check_the_width_option() {
+    let registry = Registry::with_builtins();
+
+    for kind in [
+        PlannerKind::LiftedIw,
+        PlannerKind::LiftedSiw,
+        PlannerKind::LiftedBfws,
+    ] {
+        for (width, ok) in [("1", true), ("2", true), ("3", false)] {
+            let mut config = PlannerConfig::default();
+            config.opts.insert("width".to_owned(), width.to_owned());
+            let built = registry.build_lifted_planner(kind.name(), &config);
+            assert_eq!(built.is_ok(), ok, "{kind} width {width}");
+        }
+    }
 }
 
 /// Every planner built through the solver finds the optimal 2-step plan, with every
@@ -166,6 +239,16 @@ fn heuristic_planners_reject_unknown_heuristic() {
         assert!(
             matches!(
                 registry.build_planner(kind.name(), &config),
+                Err(MiniplanError::InvalidHeuristic(ref name)) if name == "no-such"
+            ),
+            "{kind}"
+        );
+    }
+
+    for kind in [PlannerKind::LiftedGbfs, PlannerKind::LiftedAstar] {
+        assert!(
+            matches!(
+                registry.build_lifted_planner(kind.name(), &config),
                 Err(MiniplanError::InvalidHeuristic(ref name)) if name == "no-such"
             ),
             "{kind}"
@@ -216,6 +299,15 @@ fn built_planners_describe_themselves() {
             .build_planner(kind.name(), &PlannerConfig::default())
             .expect("built-in planner builds");
         assert_ne!(planner.name(), "", "{kind}");
+        assert_ne!(planner.describe(), "", "{kind}");
+        assert!(!planner.capabilities().is_empty(), "{kind}");
+    }
+
+    for kind in LIFTED_KINDS {
+        let planner = registry
+            .build_lifted_planner(kind.name(), &PlannerConfig::default())
+            .expect("built-in lifted planner builds");
+        assert_eq!(planner.name(), kind.name());
         assert_ne!(planner.describe(), "", "{kind}");
         assert!(!planner.capabilities().is_empty(), "{kind}");
     }

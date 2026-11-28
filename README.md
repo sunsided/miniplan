@@ -13,7 +13,7 @@ A PDDL planner library built around the [`pddl`](https://github.com/sunsided/pdd
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 <!-- [![GitHub Stars](https://img.shields.io/github/stars/sunsided/miniplan?style=social)](https://github.com/sunsided/miniplan) -->
 
-**miniplan** is a grounded, classical PDDL planner that you can use as a Rust library or as the `miniplan` command-line tool. It reads PDDL with the [`pddl`](https://github.com/sunsided/pddl-rs) crate, grounds the task into a compact bitset representation and searches it with breadth-first search, A*, greedy best-first search or one of four bidirectional searches (bidirectional Dijkstra and BFS, NBS and BAE*), or in plan space with a partial-order causal-link planner, guided by h^FF, h^add, h^max or the goal count. It handles STRIPS with typing, negative preconditions, conditional effects, disjunctive preconditions and derived predicates, and writes plans as plain text, in IPC format or as JSON. The CLI also has an interactive terminal UI for trying planners on a problem.
+**miniplan** is a classical PDDL planner that you can use as a Rust library or as the `miniplan` command-line tool. It reads PDDL with the [`pddl`](https://github.com/sunsided/pddl-rs) crate, grounds the task into a compact bitset representation and searches it with breadth-first search, A*, greedy best-first search or one of four bidirectional searches (bidirectional Dijkstra and BFS, NBS and BAE*), or in plan space with a partial-order causal-link planner, guided by h^FF, h^add, h^max or the goal count. Its lifted planners skip grounding altogether: they generate each state's successors from the action schemas, which pays off on tasks with many objects, and run breadth-first, greedy best-first, A* and width-based search (IW, SIW, BFWS) from the [`heuristic-search`](https://github.com/sunsided/heuristic-search) and [`width-search`](https://github.com/sunsided/width-search) crates. It handles STRIPS with typing, negative preconditions, conditional effects, disjunctive preconditions and derived predicates, and writes plans as plain text, in IPC format or as JSON. The CLI also has an interactive terminal UI for trying planners on a problem.
 
 ## Who this is for
 
@@ -37,8 +37,14 @@ Part of the [planning and search crates](https://sunsided.github.io/planning-and
   - `nbs` — Near-Optimal Bidirectional Search (heuristic-guided, non-optimal with HFF)
   - `bae` — Bidirectional A* with Error / BAE* (heuristic-guided, non-optimal with HFF)
   - `pop` — partial-order causal-link planner (plan-space search, non-optimal); reports the ordering constraints the plan needs, not only a sequence. Rejects conditional effects
+- **Lifted planners** (no grounding; STRIPS with typing, constants, negative preconditions, equality, disjunction and action costs; reject quantifiers, conditional effects and derived predicates):
+  - `lifted-bfs` — breadth-first search (fewest steps)
+  - `lifted-gbfs` — greedy best-first search with a lifted heuristic
+  - `lifted-astar` — A* (optimal with `hmax`, `zero` or `blind`)
+  - `lifted-iw`, `lifted-siw` — iterated and serialized width (incomplete; exit code 4 when they give up)
+  - `lifted-bfws` — best-first width search BFWS(f5)
 - **Bidirectional heuristic search**: `bidij`, `bibfs-uc`, `nbs` (NBS), `bae` (BAE*)
-- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind`
+- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind`, for grounded and lifted planners
 - **Output formats**: plain, IPC, JSON
 - **Search limits**: time budget, node budget
 - **Structured logging** via `tracing`
@@ -121,6 +127,14 @@ Available planners:
   bae        Bidirectional A* with Error (BAE*, Sadhukhan 2013)
   pop        Partial-order causal-link planner (plan-space search)
 
+Available lifted planners (no grounding):
+  lifted-bfs   Lifted breadth-first search (no grounding)
+  lifted-gbfs  Lifted greedy best-first search (no grounding)
+  lifted-astar Lifted A* search (no grounding)
+  lifted-iw    Lifted iterated width IW(k) (incomplete, no grounding)
+  lifted-siw   Lifted serialized IW (incomplete, no grounding)
+  lifted-bfws  Lifted best-first width search BFWS(f5) (no grounding)
+
 Available heuristics:
   goal-count
   hff
@@ -144,7 +158,7 @@ Available heuristics:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `pop`) |
+| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-t, --timeout` | — | Time budget (e.g. `30s`, `2m`) |
 | `--max-nodes` | — | Maximum nodes to expand |
@@ -163,6 +177,7 @@ Available heuristics:
 | 1 | Provably unsolvable |
 | 2 | Search limit reached (time or nodes) |
 | 3 | Unknown outcome |
+| 4 | An incomplete search (`lifted-iw`, `lifted-siw`) gave up without a plan |
 
 ## Library Usage
 
@@ -250,6 +265,34 @@ task example        # Full demo sweep
 task example:blocksworld   # Single example
 ```
 
+### Lifted planning
+
+Four larger problems show where skipping grounding pays off. The grounder instantiates every
+typed binding of every action, so their size grows with the number of objects:
+
+| Problem | Contents | Grounded operators |
+|---------|----------|--------------------|
+| `warehouse-small.pddl` | 4×4 floor, 2 robots, 3 crates | 704 |
+| `warehouse.pddl` | 7×7 floor, 3 robots, 5 crates | 8 673 |
+| `warehouse-large.pddl` | 10×10 floor, 4 robots, 10 crates | 48 000 |
+| `logistics-large.pddl` | 5 cities of 8 locations, 5 trucks, 10 packages | 52 000 |
+
+In the warehouse, robots drive between adjacent floor cells, never two in one cell, and
+carry one crate at a time to the docks along the top row.
+
+Wall-clock times of one release-build run on one machine, with a 60 s limit, including
+grounding or lifting (plan length in brackets):
+
+| Problem | `gbfs -H hadd` | `lifted-gbfs -H hadd` | `lifted-siw` | `lifted-bfws` |
+|---------|----------------|-----------------------|--------------|---------------|
+| `warehouse.pddl` | 14.3 s (52) | 7.7 s (115) | 0.5 s (48) | 0.25 s (51) |
+| `warehouse-large.pddl` | limit | limit | 6.2 s (99) | 4.1 s (122) |
+| `logistics-large.pddl` | limit | 46 s (30) | 56 s (35) | 5.6 s (54) |
+
+On the small bundled problems grounding is instant and the grounded planners are faster.
+`task example:lifted`, `task example:compare:lifted` and `task example:lifted:large` run
+these.
+
 ## Development
 
 This project uses [Task](https://taskfile.dev/) for automation.
@@ -269,9 +312,10 @@ crates/miniplan/         Core library
   src/
     ground/              PDDL grounding
     heuristic/           Heuristic implementations (h^FF, h^add, h^max, …)
+    lifted/              Lifted task, translation, successor generation, relaxed exploration
     pddl_io.rs           PDDL file loading
     plan.rs              Plan representation and formatting
-    search/              Planner implementations (BFS, A*, GBFS, bidirectional searches, POP)
+    search/              Planner implementations (BFS, A*, GBFS, bidirectional searches, POP, lifted)
     task.rs              Grounded task representation
     util/                Utilities (bitsets, etc.)
 bins/miniplan-cli/       CLI binary (produces `miniplan`)

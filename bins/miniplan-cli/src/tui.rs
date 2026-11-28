@@ -313,7 +313,7 @@ mod tests {
         let mut app = gripper_app();
         app.solved_plan = Some(Plan {
             steps: vec![PlanStep {
-                op_id: OpId(0),
+                op_id: Some(OpId(0)),
                 op_name: "only".to_owned(),
             }],
             cost: 1.0,

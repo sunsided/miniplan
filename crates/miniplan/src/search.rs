@@ -2,14 +2,16 @@
 //!
 //! This module provides a collection of search algorithms (planners) for solving
 //! PDDL planning tasks. It includes unidirectional planners like BFS and A*,
-//! bidirectional planners like `BiDij`, NBS, and BAE*, and the plan-space
-//! partial-order planner [`Pop`].
+//! bidirectional planners like `BiDij`, NBS, and BAE*, the plan-space
+//! partial-order planner [`Pop`], and lifted planners ([`LiftedSearch`],
+//! [`LiftedWidth`]) that search a [`LiftedTask`] without grounding it.
 //!
 //! # Entry points
 //!
 //! - [`Registry`] — a plugin-style registry of planners and heuristics.
 //!   Use [`Registry::with_builtins`] to get all built-in algorithms.
 //! - [`Solver`] — high-level solver that uses a [`Registry`] to build and run planners.
+//!   [`Solver::solve_pddl`] grounds or lifts a parsed problem as the planner needs.
 //!
 //! # Using the registry
 //!
@@ -34,6 +36,7 @@ mod bfs;
 mod bibfs_uc;
 mod bidij;
 mod gbfs;
+mod lifted;
 mod meet;
 mod nbs;
 mod open_list;
@@ -49,6 +52,7 @@ use bitflags::bitflags;
 
 use crate::error::MiniplanError;
 use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HMax, HZero};
+use crate::lifted::LiftedTask;
 use crate::plan::Plan;
 use crate::task::{State, Task};
 
@@ -59,6 +63,7 @@ pub use bfs::Bfs;
 pub use bibfs_uc::BibfsUc;
 pub use bidij::BiDij;
 pub use gbfs::Gbfs;
+pub use lifted::{LiftedAlgorithm, LiftedHeuristic, LiftedSearch, LiftedWidth, WidthAlgorithm};
 pub use nbs::Nbs;
 pub use pop::{Pop, PopRanking};
 
@@ -160,6 +165,10 @@ bitflags! {
 #[derive(Debug, Clone)]
 pub struct SearchLimits {
     /// Maximum wall-clock time for the search.
+    ///
+    /// Checked between expansions, so a search can overrun it by one expansion: one
+    /// state's successor generation and heuristic evaluations. The width-based lifted
+    /// planners also drain their open list once it is used up, which adds a little more.
     pub time_budget: Option<Duration>,
     /// Maximum number of nodes to expand.
     pub node_budget: Option<u64>,
@@ -189,6 +198,9 @@ pub enum SearchOutcome {
     Unsolvable(SearchStats),
     /// A search limit was reached before a conclusion could be drawn.
     LimitReached(SearchStats),
+    /// An incomplete search (such as IW or SIW) gave up without a plan. Unlike
+    /// [`SearchOutcome::Unsolvable`] this proves nothing: a plan may still exist.
+    NoPlanFound(SearchStats),
 }
 
 /// Statistics collected during a search.
@@ -251,6 +263,40 @@ pub trait Planner: Send {
     -> Result<SearchOutcome, MiniplanError>;
 }
 
+/// A search algorithm that solves a [`LiftedTask`] without grounding it.
+///
+/// The lifted counterpart of [`Planner`]: the same names, capabilities and outcomes, but the
+/// input is the lifted task built by [`lift`](crate::lifted::lift). Its plans name every step
+/// in the grounder's format and carry no [`OpId`]s.
+pub trait LiftedPlanner: Send {
+    /// A human-readable name for this planner.
+    fn name(&self) -> &str;
+
+    /// A short description of the algorithm.
+    fn describe(&self) -> &'static str {
+        ""
+    }
+
+    /// The capabilities this planner supports.
+    fn capabilities(&self) -> PlannerCapabilities {
+        PlannerCapabilities::CLASSICAL
+    }
+
+    /// Solve the given `task` within the specified `limits`.
+    ///
+    /// Running out of a limit is not an error; it yields [`SearchOutcome::LimitReached`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the planner cannot handle `task`, for example a novelty table
+    /// too large for the width-based planners.
+    fn solve(
+        &mut self,
+        task: &LiftedTask,
+        limits: &SearchLimits,
+    ) -> Result<SearchOutcome, MiniplanError>;
+}
+
 /// Configuration options passed to planner/heuristic factories.
 #[derive(Default, Clone)]
 pub struct PlannerConfig {
@@ -269,6 +315,25 @@ pub struct RegisteredPlanner {
     /// Factory function that constructs a [`Planner`] instance.
     pub factory: PlannerFactory,
 }
+
+/// A lifted planner registered in the [`Registry`].
+pub struct RegisteredLiftedPlanner {
+    /// Unique name used to look up this planner.
+    pub name: &'static str,
+    /// Short description of the algorithm.
+    pub description: &'static str,
+    /// Capability flags.
+    pub capabilities: PlannerCapabilities,
+    /// Factory function that constructs a [`LiftedPlanner`] instance.
+    pub factory: LiftedPlannerFactory,
+}
+
+/// A factory function type for constructing a [`LiftedPlanner`].
+///
+/// Takes a [`PlannerConfig`] and returns a boxed lifted planner or an error.
+pub type LiftedPlannerFactory = std::sync::Arc<
+    dyn Fn(&PlannerConfig) -> Result<Box<dyn LiftedPlanner>, MiniplanError> + Send + Sync,
+>;
 
 /// A heuristic registered in the [`Registry`].
 pub struct RegisteredHeuristic {
@@ -300,6 +365,9 @@ pub struct Registry {
     /// Registered planners by [`RegisteredPlanner::name`]. A later registration under the
     /// same name replaces the earlier one.
     planners: rustc_hash::FxHashMap<String, RegisteredPlanner>,
+    /// Registered lifted planners by [`RegisteredLiftedPlanner::name`]. A later registration
+    /// under the same name replaces the earlier one.
+    lifted_planners: rustc_hash::FxHashMap<String, RegisteredLiftedPlanner>,
     /// Registered heuristics by [`RegisteredHeuristic::name`]. A later registration under
     /// the same name replaces the earlier one.
     heuristics: rustc_hash::FxHashMap<String, RegisteredHeuristic>,
@@ -311,6 +379,7 @@ impl Registry {
     pub fn with_builtins() -> Self {
         let mut r = Self {
             planners: rustc_hash::FxHashMap::default(),
+            lifted_planners: rustc_hash::FxHashMap::default(),
             heuristics: rustc_hash::FxHashMap::default(),
         };
         r.register_builtins();
@@ -320,6 +389,10 @@ impl Registry {
     /// Registers every built-in planner and heuristic.
     fn register_builtins(&mut self) {
         self.register_builtin_planners();
+        for planner in lifted::builtin_lifted_planners() {
+            self.register_lifted_planner(planner);
+        }
+
         self.register_builtin_heuristics();
     }
 
@@ -420,6 +493,11 @@ impl Registry {
         self.planners.insert(r.name.to_owned(), r);
     }
 
+    /// Register a lifted planner in this registry.
+    pub fn register_lifted_planner(&mut self, r: RegisteredLiftedPlanner) {
+        self.lifted_planners.insert(r.name.to_owned(), r);
+    }
+
     /// Register a heuristic in this registry.
     pub fn register_heuristic(&mut self, r: RegisteredHeuristic) {
         self.heuristics.insert(r.name.to_owned(), r);
@@ -466,6 +544,30 @@ impl Registry {
     /// Iterate over all registered planners.
     pub fn planners(&self) -> impl Iterator<Item = &RegisteredPlanner> {
         self.planners.values()
+    }
+
+    /// Build a lifted planner instance by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::InvalidPlanner`] if no lifted planner is registered under
+    /// `name`, or whatever error the planner's factory returns for `cfg`.
+    pub fn build_lifted_planner(
+        &self,
+        name: &str,
+        cfg: &PlannerConfig,
+    ) -> Result<Box<dyn LiftedPlanner>, MiniplanError> {
+        let registered = self
+            .lifted_planners
+            .get(name)
+            .ok_or_else(|| MiniplanError::InvalidPlanner(name.to_owned()))?;
+
+        (registered.factory)(cfg)
+    }
+
+    /// Iterate over all registered lifted planners.
+    pub fn lifted_planners(&self) -> impl Iterator<Item = &RegisteredLiftedPlanner> {
+        self.lifted_planners.values()
     }
 
     /// Iterate over all registered heuristics.
@@ -559,6 +661,71 @@ impl Solver {
 
         planner.solve(task, limits)
     }
+
+    /// Solve a lifted task using the specified lifted planner choice.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the chosen lifted planner cannot be built (see
+    /// [`Registry::build_lifted_planner`]) or rejects `task` (see [`LiftedPlanner::solve`]).
+    pub fn solve_lifted_task(
+        &self,
+        task: &LiftedTask,
+        choice: &PlannerChoice,
+        limits: &SearchLimits,
+    ) -> Result<SearchOutcome, MiniplanError> {
+        let mut planner = self
+            .registry
+            .build_lifted_planner(choice.kind.name(), &choice.config)?;
+
+        planner.solve(task, limits)
+    }
+
+    /// Solve a parsed PDDL problem: lift it for a lifted planner, ground it otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`lift`](crate::lifted::lift) or
+    /// [`ground`](crate::ground::ground), of building the planner, and of its `solve`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use miniplan::pddl_io::load_combined_str;
+    /// use miniplan::search::{PlannerChoice, PlannerKind, SearchLimits, SearchOutcome, Solver};
+    ///
+    /// let (domain, problem) = load_combined_str(
+    ///     "(define (domain d) (:requirements :strips) (:predicates (a) (b))
+    ///        (:action go :parameters () :precondition (a) :effect (and (b) (not (a)))))
+    ///      (define (problem p) (:domain d) (:init (a)) (:goal (b)))",
+    /// )
+    /// .unwrap();
+    ///
+    /// let solver = Solver::new();
+    /// for kind in [PlannerKind::Bfs, PlannerKind::LiftedBfs] {
+    ///     let outcome = solver
+    ///         .solve_pddl(&domain, &problem, &PlannerChoice::new(kind), &SearchLimits::default())
+    ///         .unwrap();
+    ///     assert!(matches!(outcome, SearchOutcome::Plan(plan, _) if plan.len() == 1));
+    /// }
+    /// ```
+    pub fn solve_pddl(
+        &self,
+        domain: &pddl::Domain,
+        problem: &pddl::Problem,
+        choice: &PlannerChoice,
+        limits: &SearchLimits,
+    ) -> Result<SearchOutcome, MiniplanError> {
+        if choice.kind.is_lifted() {
+            let task = crate::lifted::lift(domain, problem)?;
+
+            self.solve_lifted_task(&task, choice, limits)
+        } else {
+            let task = crate::ground::ground(domain, problem)?;
+
+            self.solve_task(&task, choice, limits)
+        }
+    }
 }
 
 /// Built-in planner types.
@@ -592,6 +759,18 @@ pub enum PlannerKind {
     Bae,
     /// Partial-order causal-link planner (plan-space search).
     Pop,
+    /// Lifted breadth-first search (no grounding).
+    LiftedBfs,
+    /// Lifted greedy best-first search (no grounding).
+    LiftedGbfs,
+    /// Lifted A* search (no grounding).
+    LiftedAstar,
+    /// Lifted IW(k), incomplete (no grounding).
+    LiftedIw,
+    /// Lifted serialized IW, incomplete (no grounding).
+    LiftedSiw,
+    /// Lifted best-first width search BFWS(f5) (no grounding).
+    LiftedBfws,
 }
 
 impl std::fmt::Display for PlannerKind {
@@ -605,6 +784,12 @@ impl std::fmt::Display for PlannerKind {
             PlannerKind::Nbs => write!(f, "nbs"),
             PlannerKind::Bae => write!(f, "bae"),
             PlannerKind::Pop => write!(f, "pop"),
+            PlannerKind::LiftedBfs => write!(f, "lifted-bfs"),
+            PlannerKind::LiftedGbfs => write!(f, "lifted-gbfs"),
+            PlannerKind::LiftedAstar => write!(f, "lifted-astar"),
+            PlannerKind::LiftedIw => write!(f, "lifted-iw"),
+            PlannerKind::LiftedSiw => write!(f, "lifted-siw"),
+            PlannerKind::LiftedBfws => write!(f, "lifted-bfws"),
         }
     }
 }
@@ -622,8 +807,15 @@ impl std::str::FromStr for PlannerKind {
             "nbs" => Ok(PlannerKind::Nbs),
             "bae" => Ok(PlannerKind::Bae),
             "pop" => Ok(PlannerKind::Pop),
+            "lifted-bfs" => Ok(PlannerKind::LiftedBfs),
+            "lifted-gbfs" => Ok(PlannerKind::LiftedGbfs),
+            "lifted-astar" => Ok(PlannerKind::LiftedAstar),
+            "lifted-iw" => Ok(PlannerKind::LiftedIw),
+            "lifted-siw" => Ok(PlannerKind::LiftedSiw),
+            "lifted-bfws" => Ok(PlannerKind::LiftedBfws),
             _ => Err(format!(
-                "unknown planner: {s} (expected one of: bfs, astar, gbfs, bibfs-uc, bidij, nbs, bae, pop)"
+                "unknown planner: {s} (expected one of: bfs, astar, gbfs, bibfs-uc, bidij, nbs, bae, pop, \
+                 lifted-bfs, lifted-gbfs, lifted-astar, lifted-iw, lifted-siw, lifted-bfws)"
             )),
         }
     }
@@ -642,7 +834,28 @@ impl PlannerKind {
             PlannerKind::Nbs => "nbs",
             PlannerKind::Bae => "bae",
             PlannerKind::Pop => "pop",
+            PlannerKind::LiftedBfs => "lifted-bfs",
+            PlannerKind::LiftedGbfs => "lifted-gbfs",
+            PlannerKind::LiftedAstar => "lifted-astar",
+            PlannerKind::LiftedIw => "lifted-iw",
+            PlannerKind::LiftedSiw => "lifted-siw",
+            PlannerKind::LiftedBfws => "lifted-bfws",
         }
+    }
+
+    /// Whether this planner searches a lifted task (see [`Solver::solve_pddl`]) instead of a
+    /// grounded one.
+    #[must_use]
+    pub fn is_lifted(&self) -> bool {
+        matches!(
+            self,
+            PlannerKind::LiftedBfs
+                | PlannerKind::LiftedGbfs
+                | PlannerKind::LiftedAstar
+                | PlannerKind::LiftedIw
+                | PlannerKind::LiftedSiw
+                | PlannerKind::LiftedBfws
+        )
     }
 }
 

@@ -70,6 +70,11 @@ impl<'l> Budget<'l> {
         SearchOutcome::Unsolvable(self.stamp(stats))
     }
 
+    /// Ends the search with [`SearchOutcome::NoPlanFound`].
+    pub(super) fn no_plan_found(&self, stats: SearchStats) -> SearchOutcome {
+        SearchOutcome::NoPlanFound(self.stamp(stats))
+    }
+
     /// Ends the search with `plan`, recording its cost and length in the stats.
     pub(super) fn plan(&self, plan: Plan, mut stats: SearchStats) -> SearchOutcome {
         stats.plan_cost = plan.cost;
@@ -94,7 +99,7 @@ pub(super) fn plan_from_ops(ops: &[OpId], task: &Task) -> Plan {
     for &op_id in ops {
         if let Some(op) = task.operators.get(op_id.0) {
             plan.steps.push(PlanStep {
-                op_id,
+                op_id: Some(op_id),
                 op_name: op.name.clone(),
             });
             total_cost += f64::from(op.cost);

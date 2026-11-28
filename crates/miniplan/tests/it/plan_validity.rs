@@ -109,7 +109,7 @@ pub(crate) fn ground_case(case: &GraphCase) -> Task {
 pub(crate) fn plan_reaches_goal(task: &Task, plan: &Plan) -> bool {
     let mut state = task.init.clone();
     for step in &plan.steps {
-        let op = &task.operators[step.op_id.0];
+        let op = &task.operators[step.op_id.expect("grounded plans carry operator ids").0];
         if !state.applicable(op) {
             return false;
         }

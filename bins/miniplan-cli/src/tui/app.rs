@@ -15,17 +15,17 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use miniplan::ground::ground;
+use miniplan::lifted::lift;
 use miniplan::pddl_io::PddlBundle;
 use miniplan::plan::Plan;
 use miniplan::search::{
     PlannerChoice, PlannerConfig, PlannerKind, Registry, SearchLimits, SearchOutcome, Solver,
 };
-use miniplan::task::Task;
 use ratatui::layout::Rect;
 use ratatui::widgets::{ListState, ScrollbarState};
 
 use crate::plan_writer::OutputFormat;
-use crate::tui::solver::{SolverEvent, spawn_solver};
+use crate::tui::solver::{SolveInput, SolverEvent, spawn_solver};
 
 mod keys;
 mod mouse;
@@ -276,7 +276,15 @@ pub struct HitAreas {
 }
 
 /// Planners that search without a heuristic; selecting one disables the heuristic row.
-const BLIND_PLANNERS: &[&str] = &["bfs", "bibfs-uc", "bidij"];
+const BLIND_PLANNERS: &[&str] = &[
+    "bfs",
+    "bibfs-uc",
+    "bidij",
+    "lifted-bfs",
+    "lifted-iw",
+    "lifted-siw",
+    "lifted-bfws",
+];
 
 /// How long a flash message stays on screen.
 const FLASH_DURATION: Duration = Duration::from_secs(2);
@@ -469,15 +477,17 @@ impl App {
         self.heuristic_enabled = !BLIND_PLANNERS.contains(&planner_name.as_str());
     }
 
-    /// Grounds the selected problem and starts a background search with the current settings.
+    /// Grounds or lifts the selected problem and starts a background search with the current
+    /// settings.
     ///
-    /// Invalid input (no problem, grounding failure, bad planner, timeout or node budget)
-    /// aborts with a flash message or [`App::error`] and leaves the previous result in place.
+    /// Invalid input (no problem, grounding or lifting failure, bad planner, timeout or node
+    /// budget) aborts with a flash message or [`App::error`] and leaves the previous result
+    /// in place.
     fn start_solving(&mut self) {
-        let Some(task) = self.ground_selected() else {
+        let Some(choice) = self.planner_choice() else {
             return;
         };
-        let Some(choice) = self.planner_choice() else {
+        let Some(task) = self.prepare_selected(choice.kind.is_lifted()) else {
             return;
         };
         let Some(limits) = self.search_limits() else {
@@ -491,8 +501,9 @@ impl App {
         self.solving_state = SolvingState::Running;
     }
 
-    /// Grounds the selected domain and problem, or reports why it cannot.
-    fn ground_selected(&mut self) -> Option<Task> {
+    /// Lifts (for a lifted planner) or grounds the selected domain and problem, or reports
+    /// why it cannot.
+    fn prepare_selected(&mut self, lifted: bool) -> Option<SolveInput> {
         let selection = (!self.problem_blocked)
             .then(|| {
                 self.problem_state
@@ -508,10 +519,20 @@ impl App {
         let (_, domain) = &self.bundle.domains[domain_bundle_idx];
         let (_, problem) = &self.bundle.problems[prob_idx];
 
-        match ground(domain, problem) {
-            Ok(task) => Some(task),
-            Err(e) => {
-                self.error = Some(format!("Grounding failed: {e}"));
+        let prepared = if lifted {
+            lift(domain, problem)
+                .map(SolveInput::Lifted)
+                .map_err(|e| format!("Lifting failed: {e}"))
+        } else {
+            ground(domain, problem)
+                .map(SolveInput::Grounded)
+                .map_err(|e| format!("Grounding failed: {e}"))
+        };
+
+        match prepared {
+            Ok(input) => Some(input),
+            Err(message) => {
+                self.error = Some(message);
                 None
             }
         }
@@ -619,11 +640,14 @@ fn parse_optional<T, E>(input: &str, parse: impl Fn(&str) -> Result<T, E>) -> Re
 
 /// Lists every planner of `registry` with its description.
 fn planner_entries(registry: &Registry) -> Vec<PlannerEntry> {
-    registry
-        .planners()
-        .map(|p| PlannerEntry {
-            name: p.name.to_string(),
-            description: p.description.to_string(),
+    let grounded = registry.planners().map(|p| (p.name, p.description));
+    let lifted = registry.lifted_planners().map(|p| (p.name, p.description));
+
+    grounded
+        .chain(lifted)
+        .map(|(name, description)| PlannerEntry {
+            name: name.to_string(),
+            description: description.to_string(),
         })
         .collect()
 }
