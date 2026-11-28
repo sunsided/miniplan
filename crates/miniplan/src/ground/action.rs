@@ -80,7 +80,7 @@ pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError>
 /// # Errors
 ///
 /// Returns [`MiniplanError::Unsupported`] naming the process or event.
-fn reject_pddl_plus(domain: &Domain) -> Result<(), MiniplanError> {
+pub(crate) fn reject_pddl_plus(domain: &Domain) -> Result<(), MiniplanError> {
     for def in domain.structure().iter() {
         let unsupported = match def {
             StructureDef::Process(process) => format!("PDDL+ process `{}`", **process.symbol()),
@@ -239,7 +239,7 @@ fn build_goal_state(task: &mut Task, problem: &Problem) -> Result<(), MiniplanEr
 ///
 /// Returns `None` for named preferences and `forall` preconditions, which the
 /// grounder does not support and silently drops.
-fn precondition_to_goal(pgd: &PreconditionGoalDescription) -> Option<GoalDescription> {
+pub(crate) fn precondition_to_goal(pgd: &PreconditionGoalDescription) -> Option<GoalDescription> {
     match pgd {
         PreconditionGoalDescription::Preference(pddl::PreferenceGoalDescription::Goal(gd)) => {
             Some(gd.clone())
@@ -322,7 +322,7 @@ fn ground_action(task: &mut Task, action: &ActionDefinition) -> Result<(), Minip
 /// Several entries become a conjunction. An action without a usable
 /// precondition gets the placeholder atom `(dummy)`; it names no fact in the
 /// universe, so it adds no precondition bit.
-fn combined_precondition(action: &ActionDefinition) -> GoalDescription {
+pub(crate) fn combined_precondition(action: &ActionDefinition) -> GoalDescription {
     let mut pre_gds: Vec<GoalDescription> = action
         .precondition()
         .iter()
@@ -341,7 +341,7 @@ fn combined_precondition(action: &ActionDefinition) -> GoalDescription {
 
 /// Formats a grounded operator name: `action(arg1,arg2)`, or just `action`
 /// when there are no parameters.
-fn operator_name(action_name: &str, bindings: &[Binding]) -> String {
+pub(crate) fn operator_name(action_name: &str, bindings: &[Binding]) -> String {
     if bindings.is_empty() {
         return action_name.to_owned();
     }

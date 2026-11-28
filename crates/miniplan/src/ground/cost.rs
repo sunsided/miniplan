@@ -15,7 +15,7 @@ use crate::error::MiniplanError;
 ///
 /// Returns [`MiniplanError::Ground`] when the constant is not a whole number
 /// in `0..=u32::MAX`; see [`extract_numeric_value`].
-pub(super) fn extract_action_cost(action: &ActionDefinition) -> Result<u32, MiniplanError> {
+pub(crate) fn extract_action_cost(action: &ActionDefinition) -> Result<u32, MiniplanError> {
     let Some(effects) = action.effect() else {
         return Ok(1);
     };

@@ -12,7 +12,7 @@ use crate::ground::types::Binding;
 use crate::task::{Fact, State, Task};
 
 /// A grounded atom as `(predicate name, argument names)`.
-pub(super) type Atom = (String, Vec<String>);
+pub(crate) type Atom = (String, Vec<String>);
 
 /// One conjunction of a formula in disjunctive normal form.
 ///
@@ -20,7 +20,7 @@ pub(super) type Atom = (String, Vec<String>);
 /// conjunctions. An empty vector is unsatisfiable (`false`), a set with both
 /// lists empty is trivially true.
 #[derive(Debug, Clone, Default)]
-pub(super) struct LiteralSet {
+pub(crate) struct LiteralSet {
     /// Atoms that must hold.
     pub pos: Vec<Atom>,
     /// Atoms that must not hold.
@@ -38,7 +38,7 @@ pub(super) struct LiteralSet {
 ///
 /// Returns [`MiniplanError::Ground`] for a negated non-atomic formula, an
 /// `imply`, or a numeric comparison anywhere in `gd`.
-pub(super) fn walk_goal_description(
+pub(crate) fn walk_goal_description(
     gd: &GoalDescription,
     bindings: &[Binding],
 ) -> Result<Vec<LiteralSet>, MiniplanError> {

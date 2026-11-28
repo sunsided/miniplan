@@ -1,0 +1,134 @@
+//! Unit tests for the lifted translation and successor generation.
+
+use super::*;
+use crate::error::MiniplanError;
+use crate::pddl_io::load_combined_str;
+
+/// Lifts the combined domain-and-problem source `src`.
+fn lift_src(src: &str) -> Result<LiftedTask, MiniplanError> {
+    let (domain, problem) = load_combined_str(src).expect("source parses");
+
+    lift(&domain, &problem)
+}
+
+/// The names of the actions applicable in the initial state, sorted.
+fn initial_actions(task: &LiftedTask) -> Vec<String> {
+    let mut names = Vec::new();
+    task.for_each_applicable(&task.init, |action, _| {
+        names.push(task.action_name(&action));
+    });
+    names.sort();
+    names
+}
+
+/// A tiny domain with an inequality, a constant, a negative precondition, a free parameter
+/// and a disjunction.
+const ROOMS: &str = "
+(define (domain rooms)
+    (:requirements :strips :typing :equality :negative-preconditions :disjunctive-preconditions)
+    (:types room)
+    (:constants hall - room)
+    (:predicates (at ?r - room) (locked ?r - room) (lit ?r - room) (adjacent ?a ?b - room))
+    (:action go
+        :parameters (?from ?to - room)
+        :precondition (and (at ?from) (not (= ?from ?to)) (not (locked ?to)))
+        :effect (and (at ?to) (not (at ?from))))
+    (:action light
+        :parameters (?r - room)
+        :precondition (or (at ?r) (adjacent hall ?r))
+        :effect (lit ?r))
+    (:action flicker
+        :parameters (?r - room)
+        :precondition (at hall)
+        :effect (and (lit ?r) (not (lit ?r)))))
+(define (problem rooms-1) (:domain rooms)
+    (:objects a b - room)
+    (:init (at hall) (locked b) (adjacent hall a))
+    (:goal (and (lit a) (at a))))
+";
+
+/// Inequality, negative preconditions, constants and disjunction instantiate as the
+/// grounder would.
+#[test]
+fn applicable_actions_respect_every_precondition_kind() {
+    let task = lift_src(ROOMS).expect("lifts");
+
+    assert_eq!(
+        initial_actions(&task),
+        [
+            "flicker(a)",
+            "flicker(b)",
+            "flicker(hall)",
+            "go(hall,a)",
+            "light(a)",
+            "light(hall)",
+        ]
+    );
+}
+
+/// `adjacent` is never changed by an action, so it is static and stays out of the state.
+#[test]
+fn static_predicates_live_in_the_task() {
+    let task = lift_src(ROOMS).expect("lifts");
+    let adjacent = task
+        .predicates
+        .iter()
+        .position(|p| p.name == "adjacent")
+        .unwrap();
+
+    assert!(!task.predicates[adjacent].fluent);
+    assert_eq!(task.init.relation(adjacent), []);
+    assert_eq!(task.static_facts.relation(adjacent).len(), 1);
+}
+
+/// Adds are applied before deletes, so `flicker` leaves its room dark.
+#[test]
+fn delete_wins_over_add() {
+    let task = lift_src(ROOMS).expect("lifts");
+    let lit = task
+        .predicates
+        .iter()
+        .position(|p| p.name == "lit")
+        .unwrap();
+    let mut flicker = None;
+    task.for_each_applicable(&task.init, |action, _| {
+        if task.action_name(&action) == "flicker(a)" {
+            flicker = Some(action);
+        }
+    });
+
+    let next = task.apply(&task.init, &flicker.expect("flicker(a) applies"));
+
+    assert_eq!(next.relation(lit), []);
+}
+
+/// The goal counts unsatisfied literals.
+#[test]
+fn goal_counts_unsatisfied_literals() {
+    let task = lift_src(ROOMS).expect("lifts");
+
+    assert_eq!(task.unsatisfied_goals(&task.init), 2);
+    assert!(!task.is_goal(&task.init));
+}
+
+/// Features the lifted translation does not cover are rejected, not misread.
+#[test]
+fn unsupported_features_are_rejected() {
+    let quantified = "
+(define (domain q) (:requirements :strips :existential-preconditions)
+    (:predicates (p ?x) (q))
+    (:action a :parameters () :precondition (exists (?x) (p ?x)) :effect (q)))
+(define (problem q1) (:domain q) (:objects o) (:init (p o)) (:goal (q)))";
+    let conditional = "
+(define (domain c) (:requirements :strips :conditional-effects)
+    (:predicates (p) (q))
+    (:action a :parameters () :precondition (p) :effect (when (p) (q))))
+(define (problem c1) (:domain c) (:init (p)) (:goal (q)))";
+
+    for src in [quantified, conditional] {
+        assert!(
+            matches!(lift_src(src), Err(MiniplanError::Unsupported(_))),
+            "{src}"
+        );
+    }
+}

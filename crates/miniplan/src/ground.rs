@@ -39,3 +39,12 @@ mod formula;
 mod types;
 
 pub use action::ground;
+
+/// Grounding helpers the lifted translator ([`crate::lifted`]) shares, so both read PDDL
+/// the same way.
+pub(crate) use action::{
+    combined_precondition, operator_name, precondition_to_goal, reject_pddl_plus,
+};
+pub(crate) use cost::extract_action_cost;
+pub(crate) use formula::{Atom, term_to_string, walk_goal_description};
+pub(crate) use types::{extract_objects, extract_types, objects_of_type, type_to_string};

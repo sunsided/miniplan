@@ -74,6 +74,7 @@
 pub mod error;
 pub mod ground;
 pub mod heuristic;
+pub mod lifted;
 pub mod pddl_io;
 pub mod plan;
 pub mod search;
