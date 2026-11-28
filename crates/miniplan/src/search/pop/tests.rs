@@ -226,6 +226,48 @@ fn zero_cost_steps_are_planned_at_their_real_cost() {
     assert!(plan.cost.abs() < f64::EPSILON);
 }
 
+/// Demotion with a negative causal link: `clear` establishes `not f` for the goal, and
+/// `make` re-adds `f`, so `make` must run before its producer `clear`.
+#[test]
+fn negative_link_threat_is_demoted_before_the_producer() {
+    let task = make_test_task(
+        2,
+        &[0],
+        &[1],
+        &[0],
+        vec![
+            make_op(0, "clear", &[], &[], &[], &[0], 1),
+            make_op(1, "make", &[], &[], &[0, 1], &[], 1),
+        ],
+    );
+
+    let plan = solve(&task);
+
+    assert_eq!(names(&plan), ["make", "clear"]);
+    assert_eq!(order(&plan), [(0, 1)]);
+}
+
+/// Promotion with a negative causal link: `use` needs `not f`, which holds initially, and
+/// `spoil` adds `f`, so `spoil` must run after its consumer `use`.
+#[test]
+fn negative_link_threat_is_promoted_after_the_consumer() {
+    let task = make_test_task(
+        3,
+        &[],
+        &[1, 2],
+        &[],
+        vec![
+            make_op(0, "spoil", &[], &[], &[0, 2], &[], 1),
+            make_op(1, "use", &[], &[0], &[1], &[], 1),
+        ],
+    );
+
+    let plan = solve(&task);
+
+    assert_eq!(names(&plan), ["use", "spoil"]);
+    assert_eq!(order(&plan), [(0, 1)]);
+}
+
 /// A negative goal on an initially true fact that nothing deletes has no completion, so the
 /// null plan is pruned and the search ends unsolvable.
 #[test]
@@ -246,4 +288,26 @@ fn undeletable_negative_goal_is_unsolvable() {
         matches!(outcome, SearchOutcome::Unsolvable(_)),
         "{outcome:?}"
     );
+}
+
+/// An ordering that would close a cycle is refused and leaves the order unchanged.
+#[test]
+fn cyclic_order_is_refused_without_change() {
+    use super::partial_plan::{GOAL, INIT, PartialPlan};
+
+    let task = make_test_task(
+        1,
+        &[],
+        &[0],
+        &[],
+        vec![make_op(0, "a", &[], &[], &[0], &[], 1)],
+    );
+    let mut plan = PartialPlan::null(&task);
+    let step = plan.add_step(&task, 0);
+
+    assert!(!plan.order(GOAL, step));
+    assert!(!plan.order(step, INIT));
+    assert!(!plan.order(step, step));
+    assert!(plan.is_before(INIT, step) && plan.is_before(step, GOAL));
+    assert!(!plan.is_before(GOAL, step) && !plan.is_before(step, INIT));
 }

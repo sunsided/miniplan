@@ -119,8 +119,8 @@ impl PartialPlan {
 
     /// Orders `a` before `b` and closes the order transitively.
     ///
-    /// Returns `false`, leaving the plan in an unspecified state, if that would form a
-    /// cycle. Callers drop the plan then.
+    /// Returns `false` and leaves the plan unchanged if that would form a cycle; both
+    /// checks run before anything is mutated.
     pub(super) fn order(&mut self, a: usize, b: usize) -> bool {
         if a == b || self.is_before(b, a) {
             return false;
@@ -167,12 +167,16 @@ impl PartialPlan {
         step
     }
 
-    /// Records `link` and orders its producer before its consumer.
+    /// Orders `link`'s producer before its consumer and records the link.
     ///
-    /// Returns `false` if the ordering would form a cycle.
+    /// Returns `false` and leaves the plan unchanged if the ordering would form a cycle.
     pub(super) fn add_link(&mut self, link: Link) -> bool {
+        if !self.order(link.producer, link.consumer) {
+            return false;
+        }
+
         self.links.push(link);
-        self.order(link.producer, link.consumer)
+        true
     }
 
     /// Whether `step` makes `literal` true: as part of the initial state for [`INIT`], as a
