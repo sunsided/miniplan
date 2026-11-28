@@ -8,9 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::MiniplanError;
 use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
-use crate::search::{
-    HValue, Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats,
-};
+use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
 /// An open A* node. Ordered by [`AstarNode::f_score`] only, smallest first.
@@ -129,13 +127,6 @@ impl Planner for Astar {
 
     fn describe(&self) -> &'static str {
         "A* search with pluggable heuristic"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::CONDITIONAL_EFFECTS
-            | PlannerCapabilities::ACTION_COSTS
     }
 
     /// Runs A* on `task`. Never fails.

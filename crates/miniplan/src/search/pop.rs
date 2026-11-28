@@ -30,7 +30,7 @@ use crate::error::MiniplanError;
 use crate::heuristic::{rpg_add_fact_costs, rpg_fact_costs};
 use crate::search::open_list::OpenEntry;
 use crate::search::outcome::{Budget, reject_conditional_effects};
-use crate::search::{Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats, Task};
+use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 
 use partial_plan::{GOAL, INIT, Link, Literal, OpenCondition, PartialPlan, Threat};
 
@@ -116,12 +116,6 @@ impl Planner for Pop {
 
     fn describe(&self) -> &'static str {
         "Partial-order causal-link planner"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL
-            | PlannerCapabilities::NEGATIVE_PRECONDS
-            | PlannerCapabilities::ACTION_COSTS
     }
 
     /// Runs best-first search over partial plans.

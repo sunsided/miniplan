@@ -1,42 +1,177 @@
-//! Action costs from `(increase (total-cost) n)` effects.
+//! Action costs from `(increase (total-cost) ...)` effects.
 
-use pddl::{ActionDefinition, FluentExpression, FunctionHead};
-use pddl::{AssignOp, ConditionalEffect, PrimitiveEffect};
+use pddl::{ActionDefinition, FluentExpression, FunctionHead, InitElement, Problem};
+use pddl::{AssignOp, ConditionalEffect, EffectCondition, PrimitiveEffect};
+use pddl::{MetricFluentExpression, Optimization};
+use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
+use crate::ground::formula::{Atom, term_to_string};
+use crate::ground::types::Binding;
 
-/// Returns the cost of `action`: the constant of its first top-level
-/// `(increase (total-cost) n)` effect, or unit cost `1` when there is none.
-///
-/// Increases nested in `forall` or `when` effects and non-constant increases
-/// are ignored.
+/// The numeric fluents of a problem's `:init`, as `(function, arguments) -> value`.
+pub(crate) type NumericValues = FxHashMap<Atom, f64>;
+
+/// How one action schema increases `total-cost`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ActionCost {
+    /// The same cost for every binding: the increase's constant, or unit cost `1`
+    /// when the action does not increase `total-cost`.
+    Constant(u32),
+    /// The value of a numeric fluent such as `(dist ?a ?b)`, looked up in `:init` per
+    /// binding.
+    Fluent(FunctionHead),
+}
+
+impl ActionCost {
+    /// Reads the cost of `action` from its single top-level `(increase (total-cost) x)`,
+    /// where `x` is a number or a numeric fluent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::Ground`] for a constant that is not a whole number in
+    /// `0..=u32::MAX`, and [`MiniplanError::Unsupported`] for a cost increase inside a
+    /// `forall` or `when`, more than one cost increase, or an arithmetic cost expression.
+    pub(crate) fn of(action: &ActionDefinition) -> Result<Self, MiniplanError> {
+        let name = action.symbol().to_string();
+        let unsupported = |what: &str| {
+            Err(MiniplanError::Unsupported(format!(
+                "{what} in action `{name}`"
+            )))
+        };
+
+        let mut cost = None;
+        for ceffect in action.effect().iter().flatten() {
+            match ceffect {
+                ConditionalEffect::Effect(pe) => {
+                    let Some(exp) = cost_increase(pe) else {
+                        continue;
+                    };
+                    if cost.is_some() {
+                        return unsupported("more than one `total-cost` increase");
+                    }
+
+                    cost = Some(match exp {
+                        FluentExpression::Number(n) => Self::Constant(whole_cost(**n, &name)?),
+                        FluentExpression::Function(head) => Self::Fluent(head.clone()),
+                        _ => return unsupported("arithmetic `total-cost` increase"),
+                    });
+                }
+                ConditionalEffect::Forall(_) | ConditionalEffect::When(_)
+                    if nested_cost_increase(ceffect) =>
+                {
+                    return unsupported("`total-cost` increase inside `forall` or `when`");
+                }
+                ConditionalEffect::Forall(_) | ConditionalEffect::When(_) => {}
+            }
+        }
+
+        Ok(cost.unwrap_or(Self::Constant(1)))
+    }
+
+    /// The cost of the action under `bindings`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::Ground`] when a fluent has no value in `:init`, or its
+    /// value is not a whole number in `0..=u32::MAX`.
+    pub(crate) fn ground(
+        &self,
+        bindings: &[Binding],
+        values: &NumericValues,
+        action_name: &str,
+    ) -> Result<u32, MiniplanError> {
+        let head = match self {
+            Self::Constant(cost) => return Ok(*cost),
+            Self::Fluent(head) => head,
+        };
+
+        let key: Atom = match head {
+            FunctionHead::Simple(fs) => (fs.to_string(), Vec::new()),
+            FunctionHead::WithTerms(fs, terms) => (
+                fs.to_string(),
+                terms.iter().map(|t| term_to_string(t, bindings)).collect(),
+            ),
+        };
+        let Some(&value) = values.get(&key) else {
+            let shown = std::iter::once(key.0.as_str())
+                .chain(key.1.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(MiniplanError::Ground(format!(
+                "cost `({shown})` of action '{action_name}' has no value in :init"
+            )));
+        };
+
+        whole_cost(value, action_name)
+    }
+}
+
+/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
+/// cost the planners accumulate.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] when the constant is not a whole number
-/// in `0..=u32::MAX`; see [`extract_numeric_value`].
-pub(crate) fn extract_action_cost(action: &ActionDefinition) -> Result<u32, MiniplanError> {
-    let Some(effects) = action.effect() else {
-        return Ok(1);
+/// Returns [`MiniplanError::Unsupported`] for any other metric: plans that minimize
+/// `total-cost` would not be optimal for it.
+pub(crate) fn check_metric(problem: &Problem) -> Result<(), MiniplanError> {
+    let Some(metric) = problem.metric_spec() else {
+        return Ok(());
     };
 
-    for ceffect in effects {
-        if let ConditionalEffect::Effect(PrimitiveEffect::AssignNumericFluent(op, head, exp)) =
-            ceffect
-            && is_total_cost_increase(op, head)
-            && let Some(val) = extract_numeric_value(exp)
-        {
-            return val.map_err(|val| {
-                MiniplanError::Ground(format!(
-                    "action '{}' has cost {val}; only whole costs from 0 to {} are supported",
-                    **action.symbol(),
-                    u32::MAX
-                ))
-            });
-        }
+    let minimizes_total_cost = matches!(metric.optimization(), Optimization::Minimize)
+        && matches!(
+            metric.expression(),
+            MetricFluentExpression::Function(f, args)
+                if args.is_empty() && f.eq_ignore_ascii_case("total-cost")
+        );
+    if minimizes_total_cost {
+        Ok(())
+    } else {
+        Err(MiniplanError::Unsupported(
+            "metric other than (minimize (total-cost))".into(),
+        ))
     }
+}
 
-    Ok(1)
+/// The numeric fluent values set in the problem's `:init`.
+pub(crate) fn numeric_values(problem: &Problem) -> NumericValues {
+    problem
+        .init()
+        .iter()
+        .filter_map(|elem| match elem {
+            InitElement::IsValue(term, value) => Some((
+                (
+                    term.symbol().to_string(),
+                    term.names().iter().map(ToString::to_string).collect(),
+                ),
+                **value,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The expression added to `total-cost` by `pe`, if it is such an increase.
+fn cost_increase(pe: &PrimitiveEffect) -> Option<&FluentExpression> {
+    match pe {
+        PrimitiveEffect::AssignNumericFluent(op, head, exp) if is_total_cost_increase(op, head) => {
+            Some(exp)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a `forall` or `when` effect increases `total-cost` anywhere inside.
+fn nested_cost_increase(ceffect: &ConditionalEffect) -> bool {
+    match ceffect {
+        ConditionalEffect::Effect(pe) => cost_increase(pe).is_some(),
+        ConditionalEffect::Forall(forall) => forall.effects.iter().any(nested_cost_increase),
+        ConditionalEffect::When(when) => match &when.effect {
+            EffectCondition::Single(pe) => cost_increase(pe).is_some(),
+            EffectCondition::All(pes) => pes.iter().any(|pe| cost_increase(pe).is_some()),
+        },
+    }
 }
 
 /// Whether the assignment `op head` is an `increase` of the `total-cost`
@@ -53,30 +188,27 @@ fn is_total_cost_increase(op: &AssignOp, head: &FunctionHead) -> bool {
     }
 }
 
-/// Returns the value of a numeric literal as a whole cost, or `None` for any
-/// other expression.
+/// `val` as a whole cost.
 ///
-/// The inner result is `Err` with the literal when it is fractional, negative,
-/// NaN or above `u32::MAX`: such costs cannot be represented exactly, and
-/// rounding them would let the search return non-optimal plans.
-fn extract_numeric_value(exp: &FluentExpression) -> Option<Result<u32, f64>> {
-    match exp {
-        FluentExpression::Number(n) => {
-            let val: f64 = **n;
-            if val.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&val) {
-                return Some(Err(val));
-            }
-
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "`val` was checked to be a whole number within `u32`"
-            )]
-            let cost = val as u32;
-            Some(Ok(cost))
-        }
-        _ => None,
+/// # Errors
+///
+/// Returns [`MiniplanError::Ground`] when `val` is fractional, negative, NaN or above
+/// `u32::MAX`: such costs cannot be represented exactly, and rounding them would let the
+/// search return non-optimal plans.
+fn whole_cost(val: f64, action_name: &str) -> Result<u32, MiniplanError> {
+    if val.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&val) {
+        return Err(MiniplanError::Ground(format!(
+            "action '{action_name}' has cost {val}; only whole costs from 0 to {} are supported",
+            u32::MAX
+        )));
     }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`val` was checked to be a whole number within `u32`"
+    )]
+    Ok(val as u32)
 }
 
 #[cfg(test)]
@@ -85,7 +217,7 @@ mod tests {
     use pddl::{Domain, Parser, StructureDef};
 
     /// The cost of the only action of `domain`.
-    fn single_action_cost(domain: &str) -> Result<u32, MiniplanError> {
+    fn single_action_cost(domain: &str) -> Result<ActionCost, MiniplanError> {
         let domain = Domain::from_str(domain).expect("domain should parse");
         let action = domain
             .structure()
@@ -96,7 +228,7 @@ mod tests {
             })
             .expect("domain should have an action");
 
-        extract_action_cost(action)
+        ActionCost::of(action)
     }
 
     /// An upper-case `TOTAL-COST`, which parses since pddl 0.3, is the action cost.
@@ -106,7 +238,10 @@ mod tests {
             (:PREDICATES (DONE)) (:FUNCTIONS (TOTAL-COST))
             (:ACTION GO :PARAMETERS () :EFFECT (AND (DONE) (INCREASE (TOTAL-COST) 5))))";
 
-        assert_eq!(single_action_cost(domain).expect("whole cost"), 5);
+        assert_eq!(
+            single_action_cost(domain).expect("whole cost"),
+            ActionCost::Constant(5)
+        );
     }
 
     /// Fractional and out-of-range costs are rejected instead of rounded. (The parser

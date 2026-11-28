@@ -3,6 +3,10 @@
 //! This module provides functions to load PDDL domain and problem definitions
 //! from strings, files, or multiple files. It wraps the `pddl` crate's parser.
 //!
+//! PDDL names are case-insensitive, so every source is lower-cased before it is
+//! parsed: `(DONE)` and `(done)` are the same atom, and plans name everything in
+//! lower case.
+//!
 //! # Examples
 //!
 //! ```
@@ -46,7 +50,7 @@ use crate::error::MiniplanError;
 /// assert_eq!(domain.name().to_string(), "my-domain");
 /// ```
 pub fn load_domain_str(s: &str) -> Result<Domain, MiniplanError> {
-    Domain::from_str(s).map_err(|e| MiniplanError::Parse(e.to_string()))
+    Domain::from_str(&s.to_ascii_lowercase()).map_err(|e| MiniplanError::Parse(e.to_string()))
 }
 
 /// Parse a PDDL problem from a string.
@@ -69,7 +73,7 @@ pub fn load_domain_str(s: &str) -> Result<Domain, MiniplanError> {
 /// assert_eq!(problem.name().to_string(), "my-problem");
 /// ```
 pub fn load_problem_str(s: &str) -> Result<Problem, MiniplanError> {
-    Problem::from_str(s).map_err(|e| MiniplanError::Parse(e.to_string()))
+    Problem::from_str(&s.to_ascii_lowercase()).map_err(|e| MiniplanError::Parse(e.to_string()))
 }
 
 /// Load a PDDL domain from a file path.
@@ -108,7 +112,7 @@ fn read_source(path: &Path) -> Result<String, MiniplanError> {
 ///
 /// Returns [`MiniplanError::Parse`] when `s` is not valid PDDL.
 pub(crate) fn load_pddl_file_str(s: &str) -> Result<PddlFile, MiniplanError> {
-    PddlFile::from_str(s).map_err(|e| MiniplanError::Parse(e.to_string()))
+    PddlFile::from_str(&s.to_ascii_lowercase()).map_err(|e| MiniplanError::Parse(e.to_string()))
 }
 
 /// A domain or problem definition, abstracted for name-based selection and
@@ -128,7 +132,7 @@ impl Definition for Domain {
     const KIND: &'static str = "domain";
 
     fn has_name(&self, name: &str) -> bool {
-        *self.name() == name
+        self.name().eq_ignore_ascii_case(name)
     }
 
     fn display_name(&self) -> String {
@@ -140,7 +144,7 @@ impl Definition for Problem {
     const KIND: &'static str = "problem";
 
     fn has_name(&self, name: &str) -> bool {
-        *self.name() == name
+        self.name().eq_ignore_ascii_case(name)
     }
 
     fn display_name(&self) -> String {

@@ -1,0 +1,228 @@
+//! Small PDDL tasks whose correct outcome is known by hand, one per feature the grounder
+//! must read exactly: quantifiers, conditional and quantified effects, disjunctive goals,
+//! undeclared predicates, case-insensitive names and action costs from numeric fluents.
+//!
+//! The plan-validity tests replay plans on the grounded task itself, so they cannot see a
+//! grounding mistake. These cases compare against the expected plans instead.
+
+use miniplan::error::MiniplanError;
+use miniplan::pddl_io::load_combined_str;
+use miniplan::search::{PlannerChoice, PlannerKind, SearchLimits, SearchOutcome, Solver};
+
+/// What solving a case must give.
+#[derive(Debug)]
+enum Expected {
+    /// A plan with exactly these steps.
+    Plan(&'static [&'static str]),
+    /// A proof that no plan exists.
+    Unsolvable,
+    /// An error whose message contains this text.
+    Error(&'static str),
+}
+
+/// One task with its expected outcome for the grounded A* (h^max) and for lifted BFS.
+struct Case {
+    /// Short name for failure messages.
+    name: &'static str,
+    /// Domain and problem in one source.
+    pddl: &'static str,
+    /// Expected outcome of the grounded planner.
+    grounded: Expected,
+    /// Expected outcome of the lifted planner.
+    lifted: Expected,
+}
+
+/// The cases, each a former bug of the grounder or the lifted translator.
+const CASES: &[Case] = &[
+    Case {
+        name: "unmet forall precondition",
+        pddl: "(define (domain d) (:requirements :strips :universal-preconditions)
+                 (:predicates (ok ?x) (done))
+                 (:action fin :parameters () :precondition (forall (?x) (ok ?x)) :effect (done)))
+               (define (problem p) (:domain d) (:objects a b) (:init (ok a)) (:goal (done)))",
+        grounded: Expected::Unsolvable,
+        lifted: Expected::Error("quantified precondition"),
+    },
+    Case {
+        name: "met forall precondition",
+        pddl: "(define (domain d) (:requirements :strips :universal-preconditions)
+                 (:predicates (ok ?x) (done))
+                 (:action fin :parameters () :precondition (and (forall (?x) (ok ?x))) :effect (done)))
+               (define (problem p) (:domain d) (:objects a b) (:init (ok a) (ok b)) (:goal (done)))",
+        grounded: Expected::Plan(&["fin"]),
+        lifted: Expected::Error("quantified precondition"),
+    },
+    Case {
+        name: "unmet exists precondition",
+        pddl: "(define (domain d) (:requirements :strips :existential-preconditions)
+                 (:predicates (ok ?x) (done))
+                 (:action fin :parameters () :precondition (exists (?x) (ok ?x)) :effect (done)))
+               (define (problem p) (:domain d) (:objects a b) (:init) (:goal (done)))",
+        grounded: Expected::Unsolvable,
+        lifted: Expected::Error("quantified precondition"),
+    },
+    Case {
+        name: "unreachable quantified goal",
+        pddl: "(define (domain d) (:requirements :strips :universal-preconditions)
+                 (:predicates (ok ?x))
+                 (:action noop :parameters () :precondition () :effect ()))
+               (define (problem p) (:domain d) (:objects a b) (:init (ok a))
+                 (:goal (forall (?x) (ok ?x))))",
+        grounded: Expected::Unsolvable,
+        lifted: Expected::Unsolvable,
+    },
+    Case {
+        name: "disjunctive goal",
+        pddl: "(define (domain d) (:requirements :strips :disjunctive-preconditions)
+                 (:predicates (p) (q))
+                 (:action mq :parameters () :precondition () :effect (q)))
+               (define (problem p) (:domain d) (:init) (:goal (or (p) (q))))",
+        grounded: Expected::Error("disjunctive goal"),
+        lifted: Expected::Error("disjunctive goal"),
+    },
+    Case {
+        name: "when with a disjunctive condition",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (p) (q) (r) (g))
+                 (:action a :parameters () :precondition () :effect (when (or (p) (q)) (not (r))))
+                 (:action b :parameters () :precondition (r) :effect (g)))
+               (define (problem p) (:domain d) (:init (p) (r)) (:goal (and (g) (not (r)))))",
+        grounded: Expected::Plan(&["b", "a"]),
+        lifted: Expected::Error("conditional or quantified effect"),
+    },
+    Case {
+        name: "when with a negated equality",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (done) (at ?x) (road ?y) (p))
+                 (:action a :parameters (?x ?y) :precondition (done)
+                   :effect (and (at ?x) (when (and (not (= ?y ?x)) (road ?y)) (not (p))))))
+               (define (problem p) (:domain d) (:objects a b) (:init (done) (p) (road b))
+                 (:goal (and (at a) (not (p)))))",
+        grounded: Expected::Plan(&["a(a,b)"]),
+        lifted: Expected::Error("conditional or quantified effect"),
+    },
+    Case {
+        name: "forall delete effect",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (on ?x) (g))
+                 (:action clear :parameters () :precondition ()
+                   :effect (and (g) (forall (?x) (not (on ?x))))))
+               (define (problem p) (:domain d) (:objects a b) (:init (on a) (on b))
+                 (:goal (and (g) (not (on b)))))",
+        grounded: Expected::Plan(&["clear"]),
+        lifted: Expected::Error("conditional or quantified effect"),
+    },
+    Case {
+        name: "undeclared predicate",
+        pddl: "(define (domain d) (:requirements :strips)
+                 (:predicates (have ?x) (done))
+                 (:action fin :parameters (?x) :precondition (missing ?x) :effect (done)))
+               (define (problem p) (:domain d) (:objects a) (:init) (:goal (done)))",
+        grounded: Expected::Error("undeclared predicate `missing`"),
+        lifted: Expected::Error("undeclared predicate `missing`"),
+    },
+    Case {
+        name: "unknown object in init",
+        pddl: "(define (domain d) (:requirements :strips)
+                 (:predicates (at ?x) (done))
+                 (:action fin :parameters (?x) :precondition (at ?x) :effect (done)))
+               (define (problem p) (:domain d) (:objects a) (:init (at b)) (:goal (done)))",
+        grounded: Expected::Error("unknown object `b`"),
+        lifted: Expected::Error("unknown object `b`"),
+    },
+    Case {
+        name: "undeclared predicate in a derived body",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (st ?x) (done))
+                 (:derived (ok ?x) (not (missing ?x)))
+                 (:action fin :parameters (?x) :precondition (ok ?x) :effect (done)))
+               (define (problem p) (:domain d) (:objects a) (:init) (:goal (done)))",
+        grounded: Expected::Error("undeclared predicate `missing`"),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "metric over another fluent",
+        pddl: "(define (domain d) (:requirements :strips :numeric-fluents)
+                 (:predicates (done)) (:functions (cost))
+                 (:action fin :parameters () :precondition ()
+                   :effect (and (done) (increase (cost) 5))))
+               (define (problem p) (:domain d) (:init (= (cost) 0)) (:goal (done))
+                 (:metric minimize (cost)))",
+        grounded: Expected::Error("metric other than (minimize (total-cost))"),
+        lifted: Expected::Error("metric other than (minimize (total-cost))"),
+    },
+    Case {
+        name: "names in mixed case",
+        pddl: "(define (domain d) (:requirements :strips)
+                 (:predicates (done))
+                 (:action Fin :parameters () :precondition () :effect (DONE)))
+               (define (problem p) (:domain D) (:init) (:goal (done)))",
+        grounded: Expected::Plan(&["fin"]),
+        lifted: Expected::Plan(&["fin"]),
+    },
+    Case {
+        name: "action costs from a numeric fluent",
+        pddl: "(define (domain d) (:requirements :strips :action-costs)
+                 (:predicates (at ?x) (road ?a ?b))
+                 (:functions (dist ?a ?b) (total-cost))
+                 (:action go :parameters (?a ?b) :precondition (and (at ?a) (road ?a ?b))
+                   :effect (and (not (at ?a)) (at ?b) (increase (total-cost) (dist ?a ?b)))))
+               (define (problem p) (:domain d) (:objects s m t)
+                 (:init (at s) (road s t) (road s m) (road m t)
+                   (= (dist s t) 10) (= (dist s m) 1) (= (dist m t) 1) (= (total-cost) 0))
+                 (:goal (at t)) (:metric minimize (total-cost)))",
+        grounded: Expected::Plan(&["go(s,m)", "go(m,t)"]),
+        lifted: Expected::Error("numeric fluent"),
+    },
+];
+
+/// Solves `pddl` with `kind` and returns the outcome or the error.
+fn solve(pddl: &str, kind: PlannerKind) -> Result<SearchOutcome, MiniplanError> {
+    let (domain, problem) = load_combined_str(pddl)?;
+    let mut choice = PlannerChoice::new(kind);
+    choice
+        .config
+        .opts
+        .insert("heuristic".to_owned(), "hmax".to_owned());
+
+    Solver::new().solve_pddl(&domain, &problem, &choice, &SearchLimits::default())
+}
+
+/// Panics unless `outcome` is what `expected` describes.
+fn check(name: &str, outcome: Result<SearchOutcome, MiniplanError>, expected: &Expected) {
+    match (outcome, expected) {
+        (Ok(SearchOutcome::Plan(plan, _)), Expected::Plan(steps)) => {
+            let names: Vec<&str> = plan.steps.iter().map(|s| s.op_name.as_str()).collect();
+            assert_eq!(&names, steps, "{name}");
+        }
+        (Ok(SearchOutcome::Unsolvable(_)), Expected::Unsolvable) => {}
+        (Err(err), Expected::Error(text)) => {
+            assert!(err.to_string().contains(text), "{name}: {err}");
+        }
+        (outcome, expected) => panic!("{name}: expected {expected:?}, got {outcome:?}"),
+    }
+}
+
+/// The grounded planner reads every case as PDDL defines it.
+#[test]
+fn grounded_planner_reads_pddl_exactly() {
+    for case in CASES {
+        check(
+            case.name,
+            solve(case.pddl, PlannerKind::Astar),
+            &case.grounded,
+        );
+    }
+}
+
+/// The lifted planner solves the cases it supports and rejects the others.
+#[test]
+fn lifted_planner_reads_pddl_exactly() {
+    for case in CASES {
+        check(
+            case.name,
+            solve(case.pddl, PlannerKind::LiftedBfs),
+            &case.lifted,
+        );
+    }
+}

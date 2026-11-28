@@ -6,6 +6,7 @@ mod hanoi_derived;
 mod lifted;
 mod loading;
 mod pddl_plus;
+mod pddl_semantics;
 mod plan_validity;
 mod pop;
 mod registry;

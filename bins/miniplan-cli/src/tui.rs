@@ -132,9 +132,10 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
 
 /// Abandons the running search: its channel is dropped and the outcome becomes "cancelled".
 ///
-/// The solver thread keeps running in the background until it finishes on its own.
+/// The solver thread keeps running in the background until it finishes on its own; until
+/// then [`App::abandoned`] keeps a new search from starting.
 fn cancel_solving(app: &mut App) {
-    app.rx = None;
+    app.abandon_search();
     app.solving_state = SolvingState::Failed;
     app.outcome = Some(Err("cancelled".to_string()));
 }

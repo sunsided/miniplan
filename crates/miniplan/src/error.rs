@@ -29,15 +29,6 @@ pub enum MiniplanError {
     #[error("no plan found")]
     NoPlan,
 
-    /// The planner cannot handle the given task.
-    #[error("planner '{planner}' cannot handle this task; missing capabilities: {missing:?}")]
-    IncapablePlanner {
-        /// Name of the planner.
-        planner: String,
-        /// Description of missing capabilities.
-        missing: String,
-    },
-
     /// An I/O error occurred.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

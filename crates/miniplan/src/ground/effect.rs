@@ -1,150 +1,150 @@
 //! Grounding of action effects into add, delete and conditional effect sets.
 
-use pddl::{
-    AtomicFormula, ConditionalEffect, EffectCondition, Effects, PrimitiveEffect,
-    WhenConditionalEffect,
-};
+use pddl::{AtomicFormula, ConditionalEffect, EffectCondition, Effects, PrimitiveEffect};
 
 use crate::error::MiniplanError;
 use crate::ground::formula::{
-    LiteralSet, build_state_from_literals, ground_atom, walk_goal_description,
+    Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
 };
 use crate::ground::types::Binding;
-use crate::task::{CondEffect, Fact, State, Task};
+use crate::task::{CondEffect, State};
 
 /// Grounded effects of one operator: `(add, delete, conditional effects)`.
 type GroundEffects = (State, State, Vec<CondEffect>);
 
+/// The atoms of one operator's effects, before they are interned.
+#[derive(Default)]
+struct EffectAtoms {
+    /// Atoms the operator adds.
+    add: Vec<Atom>,
+    /// Atoms the operator deletes.
+    del: Vec<Atom>,
+    /// Conditional effects as `(condition, add, delete)`, one per condition disjunct.
+    conditional: Vec<(LiteralSet, Vec<Atom>, Vec<Atom>)>,
+}
+
 /// Grounds an action's effects under `bindings`.
 ///
-/// Plain effects go to the add and delete sets. The plain effects directly
-/// inside a `forall` are applied under the outer bindings only (the quantified
-/// variable is not expanded); nested `forall`/`when` inside a `forall` are
-/// dropped. Each `when` becomes one [`CondEffect`]. Numeric and object fluent
-/// effects are ignored here; action costs are read by
-/// [`extract_action_cost`](crate::ground::cost::extract_action_cost).
+/// Plain effects go to the add and delete sets. A `forall` grounds its body
+/// once per binding of its variables. Each disjunct of a `when` condition
+/// becomes one [`CondEffect`]; a condition that cannot hold yields none.
+/// Numeric and object fluent effects are ignored here; action costs are read
+/// by [`ActionCost`](crate::ground::cost::ActionCost).
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a `when` condition is rejected by
-/// [`walk_goal_description`] (negated non-atom, `imply`, numeric comparison).
+/// [`walk_goal_description`] (negated non-atom, `imply`, numeric comparison)
+/// or an effect atom by [`Vocabulary::check`].
 pub(super) fn extract_effects(
     effects: Option<&Effects>,
     bindings: &[Binding],
-    task: &Task,
+    vocab: &Vocabulary<'_>,
+    table: &mut FactTable,
 ) -> Result<GroundEffects, MiniplanError> {
-    let mut add_state = State::new(task.num_facts());
-    let mut del_state = State::new(task.num_facts());
-    let mut conditional = Vec::new();
-
-    let Some(effects) = effects else {
-        return Ok((add_state, del_state, conditional));
-    };
-
-    for ceffect in effects {
-        match ceffect {
-            ConditionalEffect::Effect(pe) => {
-                apply_plain_effect(pe, bindings, task, &mut add_state, &mut del_state);
-            }
-            ConditionalEffect::Forall(forall) => {
-                for ce in &forall.effects {
-                    if let ConditionalEffect::Effect(pe) = ce {
-                        apply_plain_effect(pe, bindings, task, &mut add_state, &mut del_state);
-                    }
-                }
-            }
-            ConditionalEffect::When(when) => {
-                conditional.extend(ground_when_effect(when, bindings, task)?);
-            }
-        }
+    let mut atoms = EffectAtoms::default();
+    for ceffect in effects.into_iter().flatten() {
+        collect_effect(ceffect, bindings, vocab, &mut atoms)?;
     }
 
-    Ok((add_state, del_state, conditional))
+    let conditional = atoms
+        .conditional
+        .iter()
+        .map(|(condition, add, del)| {
+            let (cond_pos, cond_neg) = table.literal_states(condition);
+            CondEffect {
+                cond_pos,
+                cond_neg,
+                add: table.state(add),
+                del: table.state(del),
+            }
+        })
+        .collect();
+
+    Ok((
+        table.state(&atoms.add),
+        table.state(&atoms.del),
+        conditional,
+    ))
 }
 
-/// Grounds a `(when condition effect)` into a [`CondEffect`].
-///
-/// A disjunctive condition is flattened into one conjunction of all its
-/// literals. An unsatisfiable condition (such as a false equality under
-/// `bindings`) can never fire, so it yields no conditional effect at all.
+/// Adds the atoms of one effect under `bindings` to `atoms`, expanding `forall`.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] when [`walk_goal_description`] rejects the
-/// condition.
-fn ground_when_effect(
-    when: &WhenConditionalEffect,
+/// As for [`extract_effects`].
+fn collect_effect(
+    ceffect: &ConditionalEffect,
     bindings: &[Binding],
-    task: &Task,
-) -> Result<Option<CondEffect>, MiniplanError> {
-    let cond_literals = walk_goal_description(&when.condition, bindings)?;
-    if cond_literals.is_empty() {
-        return Ok(None);
+    vocab: &Vocabulary<'_>,
+    atoms: &mut EffectAtoms,
+) -> Result<(), MiniplanError> {
+    match ceffect {
+        ConditionalEffect::Effect(pe) => {
+            plain_effect(pe, bindings, vocab, &mut atoms.add, &mut atoms.del)
+        }
+        ConditionalEffect::Forall(forall) => {
+            for inner in vocab.quantified_bindings(&forall.variables, bindings) {
+                for nested in &forall.effects {
+                    collect_effect(nested, &inner, vocab, atoms)?;
+                }
+            }
+
+            Ok(())
+        }
+        ConditionalEffect::When(when) => {
+            let condition = walk_goal_description(&when.condition, bindings, vocab)?;
+            let (mut add, mut del) = (Vec::new(), Vec::new());
+            let body = match &when.effect {
+                EffectCondition::Single(pe) => std::slice::from_ref(pe),
+                EffectCondition::All(pes) => pes.as_slice(),
+            };
+            for pe in body {
+                plain_effect(pe, bindings, vocab, &mut add, &mut del)?;
+            }
+
+            // Disjuncts may overlap; firing the same adds and deletes twice changes nothing.
+            for conjunction in condition {
+                atoms
+                    .conditional
+                    .push((conjunction, add.clone(), del.clone()));
+            }
+
+            Ok(())
+        }
     }
-
-    let (cond_pos, cond_neg) = build_state_from_literals(&merge_literal_sets(&cond_literals), task);
-
-    let mut add = State::new(task.num_facts());
-    let mut del = State::new(task.num_facts());
-    for pe in flatten_effect_condition(&when.effect) {
-        apply_plain_effect(&pe, bindings, task, &mut add, &mut del);
-    }
-
-    Ok(Some(CondEffect {
-        cond_pos,
-        cond_neg,
-        add,
-        del,
-    }))
 }
 
-/// Returns the primitive effects of a `when` effect body as a list.
-fn flatten_effect_condition(ec: &EffectCondition) -> Vec<PrimitiveEffect> {
-    match ec {
-        EffectCondition::Single(pe) => vec![pe.clone()],
-        EffectCondition::All(pes) => pes.clone(),
-    }
-}
-
-/// Sets the bit of a grounded primitive effect in `add_state` (positive atom)
-/// or `del_state` (negated atom).
+/// Pushes the atom of a grounded primitive effect to `add` (positive atom) or
+/// `del` (negated atom).
 ///
-/// Atoms outside the fact universe and equality atoms are dropped. Numeric
-/// fluent effects are handled by the cost extraction, and object fluents are
-/// not supported, so both are no-ops here.
-fn apply_plain_effect(
+/// Equality atoms are dropped. Numeric fluent effects are handled by the cost
+/// extraction, and object fluents are not supported, so both are no-ops here.
+///
+/// # Errors
+///
+/// Returns the error of [`Vocabulary::check`] for the atom.
+fn plain_effect(
     pe: &PrimitiveEffect,
     bindings: &[Binding],
-    task: &Task,
-    add_state: &mut State,
-    del_state: &mut State,
-) {
+    vocab: &Vocabulary<'_>,
+    add: &mut Vec<Atom>,
+    del: &mut Vec<Atom>,
+) -> Result<(), MiniplanError> {
     let (af, target) = match pe {
-        PrimitiveEffect::AtomicFormula(af) => (af, add_state),
-        PrimitiveEffect::NotAtomicFormula(af) => (af, del_state),
+        PrimitiveEffect::AtomicFormula(af) => (af, add),
+        PrimitiveEffect::NotAtomicFormula(af) => (af, del),
         PrimitiveEffect::AssignNumericFluent(_, _, _)
-        | PrimitiveEffect::AssignObjectFluent(_, _) => {
-            return;
-        }
+        | PrimitiveEffect::AssignObjectFluent(_, _) => return Ok(()),
     };
 
     if let AtomicFormula::Predicate(pred) = af {
-        let (predicate, args) = ground_atom(pred, bindings);
-        if let Some(id) = task.fact_id(&Fact { predicate, args }) {
-            target.set(id, true);
-        }
-    }
-}
-
-/// Concatenates the literals of all conjunctions into a single conjunction.
-fn merge_literal_sets(sets: &[LiteralSet]) -> LiteralSet {
-    let mut merged = LiteralSet::default();
-    for s in sets {
-        merged.pos.extend_from_slice(&s.pos);
-        merged.neg.extend_from_slice(&s.neg);
+        let atom = ground_atom(pred, bindings);
+        vocab.check(&atom)?;
+        target.push(atom);
     }
 
-    merged
+    Ok(())
 }
 
 #[cfg(test)]
@@ -171,5 +171,27 @@ mod tests {
             let same = op.name == "a(o1,o1)" || op.name == "a(o2,o2)";
             assert_eq!(op.conditional.is_empty(), same, "{}", op.name);
         }
+    }
+
+    /// Each disjunct of a `when` condition fires the effect on its own, and a `forall`
+    /// effect applies to every object.
+    #[test]
+    fn disjunctive_when_and_forall_effects() {
+        let (domain, problem) = load_combined_str(
+            "(define (domain w) (:requirements :adl)
+               (:predicates (p) (q) (on ?x))
+               (:action a :parameters ()
+                  :effect (and (when (or (p) (q)) (not (p))) (forall (?x) (not (on ?x))))))
+             (define (problem w1) (:domain w) (:objects o1 o2) (:init (p) (on o1) (on o2))
+               (:goal (not (p))))",
+        )
+        .expect("source parses");
+        let task = ground(&domain, &problem).expect("grounds");
+        let op = &task.operators[0];
+
+        assert_eq!(op.conditional.len(), 2);
+        assert_eq!(op.del.0.count_ones(..), 2);
+        let next = task.init.apply(op);
+        assert_eq!(next.0.count_ones(..), 0, "{next:?}");
     }
 }

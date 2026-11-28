@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
 use crate::search::outcome::{Budget, plan_from_ops};
-use crate::search::{Planner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats, Task};
+use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 
 /// Breadth-first search planner.
 ///
@@ -39,10 +39,6 @@ impl Planner for Bfs {
 
     fn describe(&self) -> &'static str {
         "Breadth-first search planner"
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS
     }
 
     /// Runs breadth-first search on `task`. Never fails.

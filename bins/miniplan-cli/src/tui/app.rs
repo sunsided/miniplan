@@ -11,7 +11,7 @@
 //! ```
 
 use std::collections::HashSet;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use miniplan::ground::ground;
@@ -232,6 +232,9 @@ pub struct App {
     pub solving_state: SolvingState,
     /// Channel of the running search; `None` when idle or cancelled.
     pub rx: Option<Receiver<SolverEvent>>,
+    /// Channel of the last cancelled search. Its thread cannot be stopped, so no new
+    /// search starts until it has finished and this channel is closed or answered.
+    pub abandoned: Option<Receiver<SolverEvent>>,
     /// Result of the last search as text errors; `Err("quit")` asks the loop to exit.
     pub outcome: Option<Result<SearchOutcome, String>>,
     /// The plan of the last successful search.
@@ -328,6 +331,7 @@ impl App {
 
             solving_state: SolvingState::Idle,
             rx: None,
+            abandoned: None,
             outcome: None,
             solved_plan: None,
 
@@ -489,8 +493,21 @@ impl App {
     ///
     /// Invalid input (no problem, grounding or lifting failure, bad planner, timeout or node
     /// budget) aborts with a flash message or [`App::error`] and leaves the previous result
-    /// in place.
+    /// in place. Does nothing while a search runs: a search cannot be stopped, so starting
+    /// another would leave the first one running in the background.
     fn start_solving(&mut self) {
+        if self.solving_state == SolvingState::Running {
+            return;
+        }
+
+        if let Some(abandoned) = &self.abandoned {
+            if matches!(abandoned.try_recv(), Err(TryRecvError::Empty)) {
+                self.set_flash_error("The cancelled search is still finishing".to_string());
+                return;
+            }
+            self.abandoned = None;
+        }
+
         let Some(choice) = self.planner_choice() else {
             return;
         };
@@ -555,19 +572,13 @@ impl App {
             }
         };
 
-        let heuristic = self
-            .heuristic_enabled
-            .then(|| self.heuristics[self.selected_heuristic].name.clone());
         let mut config = PlannerConfig::default();
-        if let Some(name) = &heuristic {
-            config.opts.insert("heuristic".to_owned(), name.clone());
+        if self.heuristic_enabled {
+            let name = self.heuristics[self.selected_heuristic].name.clone();
+            config.opts.insert("heuristic".to_owned(), name);
         }
 
-        Some(PlannerChoice {
-            kind,
-            heuristic,
-            config,
-        })
+        Some(PlannerChoice { kind, config })
     }
 
     /// Parses the timeout, node budget and memory limit fields; an empty field means no
@@ -614,6 +625,14 @@ impl App {
         self.plan_scroll_offset = 0;
     }
 
+    /// Drops the running search's result channel, keeping it as [`App::abandoned`] so no
+    /// second search starts while its thread still runs.
+    pub fn abandon_search(&mut self) {
+        if let Some(rx) = self.rx.take() {
+            self.abandoned = Some(rx);
+        }
+    }
+
     /// Returns to the domain list and forgets results, messages, modals and any running search.
     ///
     /// Selections and solver settings are kept.
@@ -626,7 +645,7 @@ impl App {
         self.error = None;
         self.flash_error = None;
         self.flash_error_time = None;
-        self.rx = None;
+        self.abandon_search();
         self.plan_scroll_offset = 0;
         self.modal = None;
         self.areas.modal = None;
@@ -856,6 +875,40 @@ mod tests {
         ));
     }
 
+    /// Solving again while a search runs keeps that search instead of starting a second one.
+    #[test]
+    fn solving_while_running_keeps_the_running_search() {
+        let mut app = gripper_app();
+        app.start_solving();
+        app.max_nodes_input = "1".to_owned();
+
+        app.start_solving();
+        wait_for_solve(&mut app);
+
+        assert!(
+            matches!(app.outcome, Some(Ok(SearchOutcome::Plan(..)))),
+            "the second search, limited to one node, replaced the first"
+        );
+    }
+
+    /// A cancelled search that still runs blocks the next one until its thread is done.
+    #[test]
+    fn cancelled_search_blocks_solving_until_it_finishes() {
+        let mut app = gripper_app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.abandoned = Some(rx);
+
+        app.start_solving();
+        assert_eq!(app.solving_state, SolvingState::Idle);
+        assert!(app.flash_error.is_some());
+
+        drop(tx);
+        app.start_solving();
+        assert_eq!(app.solving_state, SolvingState::Running);
+        assert!(app.abandoned.is_none());
+        wait_for_solve(&mut app);
+    }
+
     /// An unparsable timeout is reported in the flash line and no search starts.
     #[test]
     fn invalid_timeout_flashes() {
@@ -908,7 +961,6 @@ mod tests {
         app.selected_heuristic = 1;
         let astar = app.planner_choice().expect("astar is valid");
         assert_eq!(astar.kind, PlannerKind::Astar);
-        assert_eq!(astar.heuristic.as_deref(), Some("hadd"));
         assert_eq!(
             astar.config.opts.get("heuristic").map(String::as_str),
             Some("hadd")
@@ -917,7 +969,6 @@ mod tests {
         select_planner(&mut app, "bfs");
         let bfs = app.planner_choice().expect("bfs is valid");
         assert!(!app.heuristic_enabled);
-        assert_eq!(bfs.heuristic, None);
         assert!(bfs.config.opts.is_empty());
     }
 

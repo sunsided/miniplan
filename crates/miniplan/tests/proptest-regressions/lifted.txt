@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 31eef462a25a735061730d4b81be2548834ed4cb7588dcff3a58f324f6074393 # shrinks to case = PropCase { facts: 3, init: [2], goal: [0], ops: [PropOp { pre_pos: [], pre_neg: [2], add: [0], del: [], cost: 1 }] }, seed = 0

@@ -10,8 +10,7 @@ use crate::lifted::{Aggregate, Exploration, LiftedAction, LiftedState, LiftedTas
 use crate::plan::{Plan, PlanStep};
 use crate::search::outcome::Budget;
 use crate::search::{
-    LiftedPlanner, PlannerCapabilities, PlannerConfig, RegisteredLiftedPlanner, SearchLimits,
-    SearchOutcome, SearchStats,
+    LiftedPlanner, PlannerConfig, RegisteredLiftedPlanner, SearchLimits, SearchOutcome, SearchStats,
 };
 
 pub use width::{LiftedWidth, WidthAlgorithm};
@@ -148,16 +147,6 @@ impl LiftedAlgorithm {
             Self::Astar => "Lifted A* search (no grounding)",
         }
     }
-
-    /// The capabilities of the planner running this algorithm.
-    #[must_use]
-    pub fn capabilities(self) -> PlannerCapabilities {
-        let base = PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS;
-        match self {
-            Self::Bfs | Self::Gbfs => base,
-            Self::Astar => base | PlannerCapabilities::ACTION_COSTS,
-        }
-    }
 }
 
 impl LiftedPlanner for LiftedSearch {
@@ -167,10 +156,6 @@ impl LiftedPlanner for LiftedSearch {
 
     fn describe(&self) -> &'static str {
         self.algorithm.describe()
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        self.algorithm.capabilities()
     }
 
     /// Runs the search. Never fails.
@@ -262,7 +247,6 @@ pub(super) fn builtin_lifted_planners() -> Vec<RegisteredLiftedPlanner> {
     let search = |algorithm: LiftedAlgorithm| RegisteredLiftedPlanner {
         name: algorithm.name(),
         description: algorithm.describe(),
-        capabilities: algorithm.capabilities(),
         factory: std::sync::Arc::new(move |cfg| {
             Ok(Box::new(LiftedSearch::new(
                 algorithm,
@@ -273,7 +257,6 @@ pub(super) fn builtin_lifted_planners() -> Vec<RegisteredLiftedPlanner> {
     let width = |algorithm: WidthAlgorithm, default: usize| RegisteredLiftedPlanner {
         name: algorithm.name(),
         description: algorithm.describe(),
-        capabilities: algorithm.capabilities(),
         factory: std::sync::Arc::new(move |cfg| {
             Ok(Box::new(LiftedWidth::new(
                 algorithm,

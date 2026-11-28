@@ -13,7 +13,7 @@ A PDDL planner library built around the [`pddl`](https://github.com/sunsided/pdd
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 <!-- [![GitHub Stars](https://img.shields.io/github/stars/sunsided/miniplan?style=social)](https://github.com/sunsided/miniplan) -->
 
-**miniplan** is a classical PDDL planner that you can use as a Rust library or as the `miniplan` command-line tool. It reads PDDL with the [`pddl`](https://github.com/sunsided/pddl-rs) crate, grounds the task into a compact bitset representation and searches it with breadth-first search, A*, greedy best-first search or one of four bidirectional searches (bidirectional Dijkstra and BFS, NBS and BAE*), or in plan space with a partial-order causal-link planner, guided by h^FF, h^add, h^max or the goal count. Its lifted planners skip grounding altogether: they generate each state's successors from the action schemas, which pays off on tasks with many objects, and run breadth-first, greedy best-first, A* and width-based search (IW, SIW, BFWS) from the [`heuristic-search`](https://github.com/sunsided/heuristic-search) and [`width-search`](https://github.com/sunsided/width-search) crates. It handles STRIPS with typing, negative preconditions, conditional effects, disjunctive preconditions and derived predicates, and writes plans as plain text, in IPC format or as JSON. The CLI also has an interactive terminal UI for trying planners on a problem.
+**miniplan** is a classical PDDL planner that you can use as a Rust library or as the `miniplan` command-line tool. It reads PDDL with the [`pddl`](https://github.com/sunsided/pddl-rs) crate, grounds the task into a compact bitset representation and searches it with breadth-first search, A*, greedy best-first search or one of four bidirectional searches (bidirectional Dijkstra and BFS, NBS and BAE*), or in plan space with a partial-order causal-link planner, guided by h^FF, h^add, h^max or the goal count. Its lifted planners skip grounding altogether: they generate each state's successors from the action schemas, which pays off on tasks with many objects, and run breadth-first, greedy best-first, A* and width-based search (IW, SIW, BFWS) from the [`heuristic-search`](https://github.com/sunsided/heuristic-search) and [`width-search`](https://github.com/sunsided/width-search) crates. It handles STRIPS with typing, negative preconditions, quantified preconditions and goals, conditional and quantified effects, disjunctive preconditions, derived predicates and action costs from numeric fluents (but not disjunctive goals), and writes plans as plain text, in IPC format or as JSON. The CLI also has an interactive terminal UI for trying planners on a problem.
 
 ## Who this is for
 
@@ -37,7 +37,7 @@ Part of the [planning and search crates](https://sunsided.github.io/planning-and
   - `nbs` — Near-Optimal Bidirectional Search (heuristic-guided, non-optimal with HFF)
   - `bae` — Bidirectional A* with Error / BAE* (heuristic-guided, non-optimal with HFF)
   - `pop` — partial-order causal-link planner (plan-space search, non-optimal); reports the ordering constraints the plan needs, not only a sequence. Rejects conditional effects
-- **Lifted planners** (no grounding; STRIPS with typing, constants, negative preconditions, equality, disjunction and action costs; reject quantifiers, conditional effects and derived predicates):
+- **Lifted planners** (no grounding; STRIPS with typing, constants, negative preconditions, equality, disjunction and constant action costs; reject quantified preconditions, conditional effects, derived predicates and costs from numeric fluents):
   - `lifted-bfs` — breadth-first search (fewest steps)
   - `lifted-gbfs` — greedy best-first search with a lifted heuristic
   - `lifted-astar` — A* (optimal with `hmax`, `zero` or `blind`)
@@ -206,7 +206,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let choice = PlannerChoice {
         kind: PlannerKind::Astar,
-        heuristic: Some("hff".to_owned()),
         config,
     };
 

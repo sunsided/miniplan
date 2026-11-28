@@ -4,7 +4,7 @@
 //! collapsed to its first member, and an untyped item has type `object`.
 
 use indexmap::IndexMap;
-use pddl::{Domain, Problem, Type};
+use pddl::{Domain, Problem, Type, Typed, Variable};
 
 use crate::task::{Object, TypeHierarchy};
 
@@ -146,4 +146,11 @@ pub(crate) fn type_to_string(t: &Type) -> String {
             .first()
             .map_or_else(|| "object".to_owned(), std::string::ToString::to_string),
     }
+}
+
+/// Converts typed variables into `(variable, type name)` pairs.
+pub(crate) fn typed_params(vars: &[Typed<Variable>]) -> Vec<(String, String)> {
+    vars.iter()
+        .map(|tv| (tv.value().to_string(), type_to_string(tv.type_())))
+        .collect()
 }

@@ -231,11 +231,7 @@ fn planner_choice(
         config.opts.insert(key.to_owned(), value.to_owned());
     }
 
-    Ok(PlannerChoice {
-        kind,
-        heuristic: config.opts.get("heuristic").cloned(),
-        config,
-    })
+    Ok(PlannerChoice { kind, config })
 }
 
 /// Splits one `-O` argument into its key and value.
@@ -371,6 +367,6 @@ fn cmd_list_planners() {
     println!();
     println!("Available heuristics:");
     for h in solver.registry.heuristics() {
-        println!("  {}", h.name);
+        println!("  {h}");
     }
 }

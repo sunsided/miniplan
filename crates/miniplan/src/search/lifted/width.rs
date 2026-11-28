@@ -9,7 +9,7 @@ use super::plan_from_actions;
 use crate::error::MiniplanError;
 use crate::lifted::{Aggregate, Exploration, LiftedAction, LiftedState, LiftedTask, ObjectId};
 use crate::search::outcome::Budget;
-use crate::search::{LiftedPlanner, PlannerCapabilities, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{LiftedPlanner, SearchLimits, SearchOutcome, SearchStats};
 
 /// Largest novelty table for width 2, in bytes. Larger tables are refused instead of
 /// allocated.
@@ -78,12 +78,6 @@ impl WidthAlgorithm {
             Self::Bfws => "Lifted best-first width search BFWS(f5) (no grounding)",
         }
     }
-
-    /// The capabilities of the planner running this algorithm.
-    #[must_use]
-    pub fn capabilities(self) -> PlannerCapabilities {
-        PlannerCapabilities::CLASSICAL | PlannerCapabilities::NEGATIVE_PRECONDS
-    }
 }
 
 impl LiftedPlanner for LiftedWidth {
@@ -93,10 +87,6 @@ impl LiftedPlanner for LiftedWidth {
 
     fn describe(&self) -> &'static str {
         self.algorithm.describe()
-    }
-
-    fn capabilities(&self) -> PlannerCapabilities {
-        self.algorithm.capabilities()
     }
 
     /// Runs the width-based search.
