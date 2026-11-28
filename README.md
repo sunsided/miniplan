@@ -46,7 +46,7 @@ Part of the [planning and search crates](https://sunsided.github.io/planning-and
 - **Bidirectional heuristic search**: `bidij`, `bibfs-uc`, `nbs` (NBS), `bae` (BAE*)
 - **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind`, for grounded and lifted planners
 - **Output formats**: plain, IPC, JSON
-- **Search limits**: time budget, node budget
+- **Search limits**: time budget, node budget, memory limit
 - **Structured logging** via `tracing`
 - **Interactive terminal UI** (`miniplan tui`) for picking a problem, tuning the solver and viewing the plan
 

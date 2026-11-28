@@ -5,6 +5,7 @@
 //! `elapsed`, `plan_cost` and `plan_length` in [`SearchStats`] are filled in the same way
 //! everywhere.
 
+use std::cell::Cell;
 use std::hash::Hash;
 use std::time::Instant;
 
@@ -37,6 +38,9 @@ pub(super) struct Budget<'l> {
     limits: &'l SearchLimits,
     /// When the search started; the reference point for the time budget and `elapsed`.
     start: Instant,
+    /// The expansion count at or after which the memory budget is read next. A counter
+    /// rather than a modulo, so a planner whose count jumps cannot skip the check.
+    next_memory_check: Cell<u64>,
 }
 
 impl<'l> Budget<'l> {
@@ -45,6 +49,7 @@ impl<'l> Budget<'l> {
         Self {
             limits,
             start: Instant::now(),
+            next_memory_check: Cell::new(0),
         }
     }
 
@@ -52,9 +57,9 @@ impl<'l> Budget<'l> {
     ///
     /// The node budget is checked first and compares against
     /// [`SearchStats::nodes_expanded`] (`>=`), so a budget of `n` stops after the `n`-th
-    /// expansion. The memory budget is checked on the first expansion and then every
-    /// [`MEMORY_CHECK_INTERVAL`] expansions, since reading the process's memory costs a
-    /// system call.
+    /// expansion. The memory budget is checked on the first call and then once at least
+    /// [`MEMORY_CHECK_INTERVAL`] more expansions have happened, since reading the process's
+    /// memory costs a system call.
     pub(super) fn exhausted(&self, stats: &SearchStats) -> bool {
         let over_nodes = self
             .limits
@@ -70,7 +75,7 @@ impl<'l> Budget<'l> {
     }
 
     /// Whether the process uses more resident memory than [`SearchLimits::memory_mb`], read
-    /// only on the expansions where the memory budget is checked.
+    /// only when the next check is due.
     ///
     /// Never `true` on platforms where the process's memory cannot be read.
     fn over_memory(&self, stats: &SearchStats) -> bool {
@@ -78,9 +83,12 @@ impl<'l> Budget<'l> {
             return false;
         };
 
-        if stats.nodes_expanded % MEMORY_CHECK_INTERVAL != 1 {
+        if stats.nodes_expanded < self.next_memory_check.get() {
             return false;
         }
+
+        self.next_memory_check
+            .set(stats.nodes_expanded.saturating_add(MEMORY_CHECK_INTERVAL));
 
         memory_stats::memory_stats().is_some_and(|memory| {
             u64::try_from(memory.physical_mem).unwrap_or(u64::MAX) > max_mb.saturating_mul(MIB)

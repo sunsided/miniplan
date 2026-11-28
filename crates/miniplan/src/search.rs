@@ -174,7 +174,7 @@ pub struct SearchLimits {
     pub node_budget: Option<u64>,
     /// Maximum resident memory of the whole process, in mebibytes (MiB).
     ///
-    /// Read from the operating system on the first expansion and then every 256
+    /// Read from the operating system when the search starts and then after every 256
     /// expansions, so a search can grow past it by up to 256 expansions' worth of memory.
     /// It covers the search only: grounding or lifting runs before the search starts.
     /// Not enforced on platforms where the process's memory cannot be read.
