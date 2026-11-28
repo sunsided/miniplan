@@ -37,6 +37,6 @@ summary: Termination, optimality claims, limits, and the property tests that bac
   incomplete: when they give up they return `NoPlanFound`, never `Unsolvable`.
 - `lift` is a second reading of PDDL next to `ground`. The two must agree on everything a
   planner can observe: object order and names, one schema per precondition disjunct,
-  equality, adds before deletes, and dropping atoms outside the fact universe. The
+  equality, deletes before adds (adds win, as in PDDL), and dropping atoms outside the fact universe. The
   successor- and heuristic-equivalence tests in `tests/it/lifted.rs` guard this; a change to
   either side keeps them passing.

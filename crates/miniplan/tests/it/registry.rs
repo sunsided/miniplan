@@ -378,3 +378,36 @@ fn generous_memory_limit_does_not_stop_the_search() {
         );
     }
 }
+
+/// An action that adds and deletes the same atom.
+const FLICKER: &str = "
+(define (domain flicker)
+    (:requirements :strips)
+    (:predicates (lit))
+    (:action flicker :parameters () :effect (and (lit) (not (lit)))))
+(define (problem flicker-1) (:domain flicker) (:init) (:goal (lit)))
+";
+
+/// Every planner applies deletes before adds, as PDDL does: an action that adds and deletes
+/// `lit` makes it true, so it alone solves the task. Before, deletes won and every planner
+/// called this task unsolvable.
+#[test]
+fn every_planner_lets_adds_win_over_deletes() {
+    let solver = Solver::new();
+    let (domain, problem) = load_combined_str(FLICKER).expect("fixture parses");
+
+    for kind in all_kinds() {
+        let outcome = solver
+            .solve_pddl(
+                &domain,
+                &problem,
+                &PlannerChoice::new(kind),
+                &SearchLimits::default(),
+            )
+            .expect("solve runs");
+        let SearchOutcome::Plan(plan, _) = outcome else {
+            panic!("{kind}: {outcome:?}");
+        };
+        assert_eq!(plan.len(), 1, "{kind}");
+    }
+}

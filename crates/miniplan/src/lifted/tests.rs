@@ -81,9 +81,9 @@ fn static_predicates_live_in_the_task() {
     assert_eq!(task.static_facts.relation(adjacent).len(), 1);
 }
 
-/// Adds are applied before deletes, so `flicker` leaves its room dark.
+/// Deletes are applied before adds, as in PDDL, so `flicker` leaves its room lit.
 #[test]
-fn delete_wins_over_add() {
+fn add_wins_over_delete() {
     let task = lift_src(ROOMS).expect("lifts");
     let lit = task
         .predicates
@@ -99,7 +99,7 @@ fn delete_wins_over_add() {
 
     let next = task.apply(&task.init, &flicker.expect("flicker(a) applies"));
 
-    assert_eq!(next.relation(lit), []);
+    assert!(next.contains(lit, &[a_id(&task)]));
 }
 
 /// The goal counts unsatisfied literals.
@@ -148,4 +148,15 @@ fn negative_atom_over_free_parameters_is_checked_per_binding() {
     .expect("lifts");
 
     assert_eq!(initial_actions(&task), ["a(a,a)", "a(b,a)", "a(b,b)"]);
+}
+
+/// The object id of `a`.
+fn a_id(task: &LiftedTask) -> ObjectId {
+    let index = task
+        .objects
+        .iter()
+        .position(|o| o.name == "a")
+        .expect("object a");
+
+    ObjectId::try_from(index).expect("ids fit u32")
 }

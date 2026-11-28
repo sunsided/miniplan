@@ -95,9 +95,10 @@ fn threat_forces_an_order() {
     assert_eq!(order(&plan), [(0, 1)]);
 }
 
-/// An operator that adds and deletes a fact ends with it false, so it cannot achieve it.
+/// An operator that adds and deletes a fact ends with it true (deletes apply first, as in
+/// PDDL), so it achieves the fact, here more cheaply than the plain adder.
 #[test]
-fn delete_wins_over_add() {
+fn add_wins_over_delete() {
     let task = make_test_task(
         2,
         &[],
@@ -111,7 +112,26 @@ fn delete_wins_over_add() {
 
     let plan = solve(&task);
 
-    assert_eq!(names(&plan), ["make"]);
+    assert_eq!(names(&plan), ["flicker"]);
+}
+
+/// An operator that adds and deletes a fact cannot achieve its absence.
+#[test]
+fn add_and_delete_does_not_achieve_absence() {
+    let task = make_test_task(
+        1,
+        &[0],
+        &[],
+        &[0],
+        vec![
+            make_op(0, "flicker", &[], &[], &[0], &[0], 1),
+            make_op(1, "clear", &[], &[], &[], &[0], 5),
+        ],
+    );
+
+    let plan = solve(&task);
+
+    assert_eq!(names(&plan), ["clear"]);
 }
 
 /// A negative goal is achieved by deleting the fact.

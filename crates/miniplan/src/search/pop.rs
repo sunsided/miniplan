@@ -238,7 +238,8 @@ fn false_costs(task: &Task, fact_cost: &[f64], sum: bool) -> Vec<f64> {
         };
         let cost = f64::from(op.cost) + pre;
 
-        for fact in op.del.0.ones() {
+        let deleted = op.del.0.ones().filter(|&fact| !op.add.0.contains(fact));
+        for fact in deleted {
             costs[fact] = costs[fact].min(cost);
         }
     }
@@ -256,12 +257,11 @@ fn literal_index(literal: Literal) -> usize {
 
 /// For every literal, the operators that achieve it, in operator order.
 ///
-/// Matches [`partial_plan::operator_achieves`]: deletes win over adds.
+/// Matches [`partial_plan::operator_achieves`]: adds win over deletes.
 fn achievers(task: &Task) -> Achievers {
     let mut index = vec![Vec::new(); task.num_facts() * 2];
     for (op_idx, op) in task.operators.iter().enumerate() {
-        let added = op.add.0.ones().filter(|&fact| !op.del.0.contains(fact));
-        for fact in added {
+        for fact in op.add.0.ones() {
             index[literal_index(Literal {
                 fact,
                 positive: true,
@@ -269,7 +269,8 @@ fn achievers(task: &Task) -> Achievers {
             .push(op_idx);
         }
 
-        for fact in op.del.0.ones() {
+        let deleted = op.del.0.ones().filter(|&fact| !op.add.0.contains(fact));
+        for fact in deleted {
             index[literal_index(Literal {
                 fact,
                 positive: false,

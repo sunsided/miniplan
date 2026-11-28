@@ -15,7 +15,7 @@
 //!     pddl[Domain + Problem] --> lift
 //!     lift --> task[LiftedTask]
 //!     task --> succ[for_each_applicable: join per schema]
-//!     succ --> apply[apply: adds, then deletes]
+//!     succ --> apply[apply: deletes, then adds]
 //!     apply --> succ
 //! ```
 
