@@ -102,6 +102,11 @@ struct SolveArgs {
     #[arg(long)]
     max_nodes: Option<u64>,
 
+    /// Planner option as KEY=VALUE (repeatable): `heuristic` (as -H, overrides it) or
+    /// `width` (1 or 2, for lifted-iw, lifted-siw and lifted-bfws)
+    #[arg(short = 'O', long = "option", value_name = "KEY=VALUE")]
+    options: Vec<String>,
+
     /// Maximum resident memory of the process during the search, in MiB
     #[arg(long, value_name = "MIB")]
     max_memory: Option<u64>,
@@ -188,7 +193,7 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
         node_budget: args.max_nodes,
         memory_mb: args.max_memory,
     };
-    let choice = planner_choice(&args.planner, &args.heuristic)?;
+    let choice = planner_choice(&args.planner, &args.heuristic, &args.options)?;
 
     let outcome = solver
         .solve_pddl(&domain, &problem, &choice, &limits)
@@ -197,12 +202,23 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
     report_outcome(outcome, args)
 }
 
-/// Builds the planner selection for `planner_name`, always passing `heuristic_name` along.
+/// The planner options `-O` accepts. The built-in planner factories read exactly these:
+/// `heuristic` (`heuristic_option` and the `pop` factory in `miniplan::search`, and the
+/// lifted `heuristic_option`) and `width` (the lifted `width_option`).
+const PLANNER_OPTIONS: [&str; 2] = ["heuristic", "width"];
+
+/// Builds the planner selection for `planner_name`, passing `heuristic_name` along and
+/// then every `KEY=VALUE` of `options`, so `-O heuristic=...` overrides `-H`.
 ///
 /// # Errors
 ///
-/// Returns an error when `planner_name` is not a known [`PlannerKind`].
-fn planner_choice(planner_name: &str, heuristic_name: &str) -> Result<PlannerChoice> {
+/// Returns an error when `planner_name` is not a known [`PlannerKind`], or an option has no
+/// `=` or a key outside [`PLANNER_OPTIONS`].
+fn planner_choice(
+    planner_name: &str,
+    heuristic_name: &str,
+    options: &[String],
+) -> Result<PlannerChoice> {
     let kind: PlannerKind = planner_name.parse().map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let mut config = PlannerConfig::default();
@@ -210,11 +226,36 @@ fn planner_choice(planner_name: &str, heuristic_name: &str) -> Result<PlannerCho
         .opts
         .insert("heuristic".to_owned(), heuristic_name.to_owned());
 
+    for option in options {
+        let (key, value) = parse_option(option)?;
+        config.opts.insert(key.to_owned(), value.to_owned());
+    }
+
     Ok(PlannerChoice {
         kind,
-        heuristic: Some(heuristic_name.to_owned()),
+        heuristic: config.opts.get("heuristic").cloned(),
         config,
     })
+}
+
+/// Splits one `-O` argument into its key and value.
+///
+/// # Errors
+///
+/// Returns an error when `option` has no `=` or its key is not in [`PLANNER_OPTIONS`].
+fn parse_option(option: &str) -> Result<(&str, &str)> {
+    let Some((key, value)) = option.split_once('=') else {
+        anyhow::bail!("invalid planner option `{option}`: expected KEY=VALUE");
+    };
+
+    if !PLANNER_OPTIONS.contains(&key) {
+        anyhow::bail!(
+            "unknown planner option `{key}` (expected one of: {})",
+            PLANNER_OPTIONS.join(", ")
+        );
+    }
+
+    Ok((key, value))
 }
 
 /// Writes the plan or a failure message, prints statistics if asked, and exits the process.
