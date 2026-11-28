@@ -352,7 +352,7 @@ tasks:
       - "{{.CARGO}} run --bin miniplan -- solve --planner bfs --stats examples/pddl/gripper.pddl"
 
   example:gripper:astar:
-    desc: Solve gripper-4 with A* + hFF (optimal, explores ~158 nodes, slower per-node)
+    desc: Solve gripper-4 with A* + hFF (explores ~98 nodes, slower per node; h^FF is not admissible, so optimality is not guaranteed)
     cmds:
       - "{{.CARGO}} run --bin miniplan -- solve --planner astar --stats examples/pddl/gripper.pddl"
 
@@ -419,7 +419,7 @@ tasks:
       - "{{.CARGO}} run --bin miniplan -- solve --planner gbfs --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
 
   example:air-cargo:astar:
-    desc: "Solve air-cargo-p3 with A* + hFF (optimal: 13 actions)"
+    desc: "Solve air-cargo-p3 with A* + hFF (12 actions, the optimum here; h^FF is not admissible, so that is not guaranteed)"
     cmds:
       - "{{.CARGO}} run --bin miniplan -- solve --planner astar --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
 
@@ -449,12 +449,12 @@ tasks:
       - "{{.CARGO}} run --bin miniplan -- solve --planner bae --heuristic zero --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
 
   example:air-cargo:showoff:
-    desc: "Air Cargo P3 - GBFS (fast, non-optimal) vs A*+hFF (optimal: 13 actions, slower)"
+    desc: "Air Cargo P3 - GBFS (fast, non-optimal) vs A*+hFF (12 actions, slower)"
     cmds:
       - 'echo "=== GBFS + hFF (fast, NON-optimal on this problem) ==="'
       - "{{.CARGO}} run --bin miniplan -- solve --planner gbfs --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
       - 'echo ""'
-      - 'echo "=== A* + hFF (optimal: 13 actions, slower) ==="'
+      - 'echo "=== A* + hFF (12 actions, slower) ==="'
       - "{{.CARGO}} run --bin miniplan -- solve --planner astar --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
 
   example:lifted:
