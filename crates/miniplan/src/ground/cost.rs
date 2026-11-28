@@ -2,6 +2,7 @@
 
 use pddl::{ActionDefinition, FluentExpression, FunctionHead, InitElement, Problem};
 use pddl::{AssignOp, ConditionalEffect, EffectCondition, PrimitiveEffect};
+use pddl::{MetricFluentExpression, Optimization};
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
@@ -103,6 +104,33 @@ impl ActionCost {
         };
 
         whole_cost(value, action_name)
+    }
+}
+
+/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
+/// cost the planners accumulate.
+///
+/// # Errors
+///
+/// Returns [`MiniplanError::Unsupported`] for any other metric: plans that minimize
+/// `total-cost` would not be optimal for it.
+pub(crate) fn check_metric(problem: &Problem) -> Result<(), MiniplanError> {
+    let Some(metric) = problem.metric_spec() else {
+        return Ok(());
+    };
+
+    let minimizes_total_cost = matches!(metric.optimization(), Optimization::Minimize)
+        && matches!(
+            metric.expression(),
+            MetricFluentExpression::Function(f, args)
+                if args.is_empty() && f.eq_ignore_ascii_case("total-cost")
+        );
+    if minimizes_total_cost {
+        Ok(())
+    } else {
+        Err(MiniplanError::Unsupported(
+            "metric other than (minimize (total-cost))".into(),
+        ))
     }
 }
 

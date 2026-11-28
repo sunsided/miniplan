@@ -15,9 +15,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
 use crate::ground::{
-    ActionCost, Atom, Vocabulary, combined_precondition, declared_predicates, extract_objects,
-    extract_types, goal_literals, objects_of_type, reject_pddl_plus, term_to_string,
-    type_to_string,
+    ActionCost, Atom, Vocabulary, check_metric, combined_precondition, declared_predicates,
+    extract_objects, extract_types, goal_literals, objects_of_type, reject_pddl_plus,
+    term_to_string, type_to_string,
 };
 use crate::lifted::state::LiftedState;
 use crate::lifted::task::{
@@ -39,8 +39,8 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 ///   in a precondition or the goal, an unsatisfiable goal, or an atom with an undeclared
 ///   predicate, a wrong arity, an unbound variable or an unknown object, as for
 ///   [`ground`](crate::ground::ground).
-/// - [`MiniplanError::Unsupported`] for a disjunctive goal and for action costs read from
-///   numeric fluents, and the other errors of action-cost extraction, as for
+/// - [`MiniplanError::Unsupported`] for a disjunctive goal, a `:metric` other than
+///   `(minimize (total-cost))` and action costs read from numeric fluents, and the other errors of action-cost extraction, as for
 ///   [`ground`](crate::ground::ground).
 ///
 /// # Examples
@@ -61,6 +61,7 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 /// ```
 pub fn lift(domain: &Domain, problem: &Problem) -> Result<LiftedTask, MiniplanError> {
     reject_pddl_plus(domain)?;
+    check_metric(problem)?;
     reject_derived_predicates(domain)?;
 
     let types = extract_types(domain);

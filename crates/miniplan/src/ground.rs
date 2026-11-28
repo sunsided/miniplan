@@ -45,6 +45,6 @@ pub use action::ground;
 pub(crate) use action::{
     combined_precondition, declared_predicates, goal_literals, operator_name, reject_pddl_plus,
 };
-pub(crate) use cost::ActionCost;
+pub(crate) use cost::{ActionCost, check_metric};
 pub(crate) use formula::{Atom, Vocabulary, term_to_string};
 pub(crate) use types::{extract_objects, extract_types, objects_of_type, type_to_string};

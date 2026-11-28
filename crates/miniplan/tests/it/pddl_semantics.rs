@@ -91,6 +91,17 @@ const CASES: &[Case] = &[
         lifted: Expected::Error("conditional or quantified effect"),
     },
     Case {
+        name: "when with a negated equality",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (done) (at ?x) (road ?y) (p))
+                 (:action a :parameters (?x ?y) :precondition (done)
+                   :effect (and (at ?x) (when (and (not (= ?y ?x)) (road ?y)) (not (p))))))
+               (define (problem p) (:domain d) (:objects a b) (:init (done) (p) (road b))
+                 (:goal (and (at a) (not (p)))))",
+        grounded: Expected::Plan(&["a(a,b)"]),
+        lifted: Expected::Error("conditional or quantified effect"),
+    },
+    Case {
         name: "forall delete effect",
         pddl: "(define (domain d) (:requirements :adl)
                  (:predicates (on ?x) (g))
@@ -128,6 +139,17 @@ const CASES: &[Case] = &[
                (define (problem p) (:domain d) (:objects a) (:init) (:goal (done)))",
         grounded: Expected::Error("undeclared predicate `missing`"),
         lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "metric over another fluent",
+        pddl: "(define (domain d) (:requirements :strips :numeric-fluents)
+                 (:predicates (done)) (:functions (cost))
+                 (:action fin :parameters () :precondition ()
+                   :effect (and (done) (increase (cost) 5))))
+               (define (problem p) (:domain d) (:init (= (cost) 0)) (:goal (done))
+                 (:metric minimize (cost)))",
+        grounded: Expected::Error("metric other than (minimize (total-cost))"),
+        lifted: Expected::Error("metric other than (minimize (total-cost))"),
     },
     Case {
         name: "names in mixed case",

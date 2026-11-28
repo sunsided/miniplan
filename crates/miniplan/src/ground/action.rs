@@ -5,7 +5,7 @@ use pddl::{InitElement, PreconditionGoalDescription};
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::ground::cost::{ActionCost, NumericValues, numeric_values};
+use crate::ground::cost::{ActionCost, NumericValues, check_metric, numeric_values};
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
@@ -37,10 +37,12 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 /// - an action cost is not a whole number, or a cost fluent has no value.
 ///
 /// Returns [`MiniplanError::Unsupported`] when the domain has a PDDL+
-/// `:process` or `:event`, the goal is disjunctive, or an action cost is not a
-/// number or a single fluent (see [`ActionCost`]).
+/// `:process` or `:event`, the goal is disjunctive, an action cost is not a
+/// number or a single fluent (see [`ActionCost`]), or the `:metric` is not
+/// `(minimize (total-cost))`.
 pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError> {
     reject_pddl_plus(domain)?;
+    check_metric(problem)?;
 
     let types = extract_types(domain);
     let objects = extract_objects(domain, problem);
