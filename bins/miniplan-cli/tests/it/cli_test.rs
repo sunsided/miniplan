@@ -89,9 +89,9 @@ fn test_cli_check_with_problem_flag() {
 
 /// The plain plan `solve` prints for `gripper-small.pddl` with the default A* planner.
 const GRIPPER_PLAIN_PLAN: &str = "; cost = 7\n; length = 7\n\
-    (pick(ball2,rooma,left))\n(move(rooma,roomb))\n(drop(ball2,roomb,left))\n\
-    (move(roomb,rooma))\n(pick(ball1,rooma,left))\n(move(rooma,roomb))\n\
-    (drop(ball1,roomb,left))\n";
+    (pick(ball1,rooma,left))\n(move(rooma,roomb))\n(drop(ball1,roomb,left))\n\
+    (move(roomb,rooma))\n(pick(ball2,rooma,left))\n(move(rooma,roomb))\n\
+    (drop(ball2,roomb,left))\n";
 
 /// A domain and problem in one file whose goal no action can reach.
 const UNSOLVABLE_PDDL: &str = r"
@@ -163,7 +163,7 @@ fn solve_json_format() {
     let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
     assert_eq!(json["cost"], 7.0);
     assert_eq!(json["length"], 7);
-    assert_eq!(json["steps"][0], "pick(ball2,rooma,left)");
+    assert_eq!(json["steps"][0], "pick(ball1,rooma,left)");
     assert_eq!(json["steps"].as_array().map(Vec::len), Some(7));
 }
 
@@ -437,4 +437,68 @@ fn list_planners_lists_lifted_planners() {
     ] {
         assert!(stdout.contains(name), "{stdout} lacks {name}");
     }
+}
+
+/// `--max-memory` below what any process uses stops the search with exit code 2.
+#[test]
+fn solve_memory_limit_exits_2() {
+    let output = run(&["solve", &example("gripper.pddl"), "--max-memory", "1"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("Search limit reached."));
+}
+
+/// `-O width=2` reaches the lifted width planners: IW(1) gives up on the Towers of Hanoi
+/// (exit 4), IW(2) solves it.
+#[test]
+fn solve_option_sets_novelty_width() {
+    let hanoi = example("hanoi.pddl");
+    let width1 = run(&["solve", &hanoi, "-p", "lifted-iw"]);
+    let width2 = run(&["solve", &hanoi, "-p", "lifted-iw", "-O", "width=2"]);
+
+    assert_eq!(width1.status.code(), Some(4), "{}", stderr(&width1));
+    assert_eq!(width2.status.code(), Some(0), "{}", stderr(&width2));
+    assert!(
+        stdout(&width2).starts_with("; cost = "),
+        "{}",
+        stdout(&width2)
+    );
+}
+
+/// `-O heuristic=...` overrides `-H`, so an invalid heuristic given there is rejected.
+#[test]
+fn solve_option_overrides_heuristic_flag() {
+    let output = run(&[
+        "solve",
+        &example("gripper-small.pddl"),
+        "-H",
+        "hff",
+        "-O",
+        "heuristic=no-such",
+    ]);
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("no-such"), "{}", stderr(&output));
+}
+
+/// Malformed and unknown `-O` options fail and name what is accepted.
+#[test]
+fn solve_rejects_bad_options() {
+    let gripper = example("gripper-small.pddl");
+    let malformed = run(&["solve", &gripper, "-O", "width"]);
+    let unknown = run(&["solve", &gripper, "-O", "depth=2"]);
+
+    assert_ne!(malformed.status.code(), Some(0));
+    assert!(
+        stderr(&malformed).contains("expected KEY=VALUE"),
+        "{}",
+        stderr(&malformed)
+    );
+    assert_ne!(unknown.status.code(), Some(0));
+    assert!(
+        stderr(&unknown)
+            .contains("unknown planner option `depth` (expected one of: heuristic, width)"),
+        "{}",
+        stderr(&unknown)
+    );
 }

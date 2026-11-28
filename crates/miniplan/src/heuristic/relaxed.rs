@@ -48,6 +48,9 @@ pub struct HMax;
 /// Extracts a relaxed plan from the RPG and sums its operator costs.
 /// Not admissible but highly informative in practice.
 ///
+/// Infinite when a positive goal fact is unreachable even in the relaxation, like
+/// [`HAdd`] and [`HMax`]: such a state is a dead end.
+///
 /// # Examples
 ///
 /// ```
@@ -97,8 +100,16 @@ impl Heuristic for HFF {
 
     fn estimate(&self, task: &Task, state: &State) -> HValue {
         let rpg = build_rpg(task, state, Aggregate::Sum);
-        let cost = extract_relaxed_plan_cost(task, &rpg);
-        HValue(cost)
+        if task
+            .goal_pos
+            .0
+            .ones()
+            .any(|b| rpg.fact_cost[b].is_infinite())
+        {
+            return HValue::INFINITY;
+        }
+
+        HValue(extract_relaxed_plan_cost(task, &rpg))
     }
 
     fn preferred_ops(&self, _task: &Task, _state: &State) -> &[OpId] {
@@ -318,8 +329,7 @@ pub(crate) fn rpg_fact_costs(task: &Task, state: &State) -> Vec<f64> {
 /// achievers of `rpg`.
 ///
 /// Each achiever operator is counted once, however many facts it supports.
-/// Unreachable goal facts are skipped, so the result is finite even when the
-/// goal is relaxed-unreachable.
+/// Unreachable goal facts are skipped; [`HFF::estimate`] rules them out first.
 fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
     let mut marked_ops = std::collections::HashSet::new();
     let mut total_cost = 0.0;
@@ -502,6 +512,30 @@ mod tests {
             conditional: vec![],
             cost,
         }
+    }
+
+    /// Regression: h^FF skipped relaxed-unreachable goal facts and stayed finite (0 here),
+    /// so greedy search dived into dead ends. It is now infinite there, like h^add and h^max.
+    #[test]
+    fn hff_is_infinite_when_the_goal_is_relaxed_unreachable() {
+        let task = make_test_task(
+            3,
+            &[0],
+            &[1, 2],
+            &[],
+            vec![make_op(0, "half", &[0], &[], &[1], &[], 1)],
+        );
+        let reachable = make_test_task(
+            3,
+            &[0],
+            &[1],
+            &[],
+            vec![make_op(0, "half", &[0], &[], &[1], &[], 1)],
+        );
+
+        assert!(!HFF.estimate(&task, &task.init).is_finite());
+        assert!(!HAdd.estimate(&task, &task.init).is_finite());
+        assert_eq!(HFF.estimate(&reachable, &reachable.init), HValue(1.0));
     }
 
     /// Operators listed against the chain order need one sweep per chain link,

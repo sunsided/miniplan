@@ -6,7 +6,7 @@
 //! state, then applies one action, chosen by a seeded generator, in both.
 
 use miniplan::ground::ground;
-use miniplan::heuristic::{HAdd, HMax};
+use miniplan::heuristic::{HAdd, HFF, HMax};
 use miniplan::lifted::{LiftedAction, LiftedState, LiftedTask, lift};
 use miniplan::pddl_io::load_combined_str_named;
 use miniplan::plan::Plan;
@@ -109,8 +109,8 @@ fn grounded_successors(task: &Task, state: &State) -> Vec<String> {
 /// `grounded`.
 ///
 /// h^add and h^max must be equal, both infinite (`None` lifted) exactly when the goal is
-/// relaxed-unreachable. h^FF only has to agree on reachability: the grounded h^FF skips
-/// unreachable goal facts and is always finite, and relaxed plans may differ in ties.
+/// relaxed-unreachable. h^FF must be infinite on the same states, but its finite values
+/// may differ, because the two relaxed plans can break ties between achievers apart.
 fn heuristics_agree(pair: &Pair, grounded: &State, lifted: &LiftedState) -> Result<(), String> {
     for (name, ground_h, lifted_h) in [
         ("hadd", &HAdd as &dyn Heuristic, LiftedHeuristic::HAdd),
@@ -128,12 +128,10 @@ fn heuristics_agree(pair: &Pair, grounded: &State, lifted: &LiftedState) -> Resu
         }
     }
 
-    let reachable = HAdd.estimate(&pair.grounded, grounded).is_finite();
+    let grounded_hff = HFF.estimate(&pair.grounded, grounded);
     let hff = LiftedHeuristic::HFF.estimate(&pair.lifted, lifted);
-    if hff.is_some() != reachable {
-        return Err(format!(
-            "hff: lifted {hff:?}, goal relaxed-reachable: {reachable}"
-        ));
+    if hff.is_some() != grounded_hff.is_finite() {
+        return Err(format!("hff: grounded {grounded_hff:?}, lifted {hff:?}"));
     }
 
     Ok(())

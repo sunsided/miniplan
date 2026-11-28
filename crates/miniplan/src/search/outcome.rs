@@ -5,6 +5,7 @@
 //! `elapsed`, `plan_cost` and `plan_length` in [`SearchStats`] are filled in the same way
 //! everywhere.
 
+use std::cell::Cell;
 use std::hash::Hash;
 use std::time::Instant;
 
@@ -25,12 +26,29 @@ pub(super) type ParentMap<T> = FxHashMap<T, (Option<T>, OpId)>;
 /// Sentinel operator stored with the root of a [`ParentMap`]. Never a real operator index.
 pub(super) const ROOT_OP: OpId = OpId(usize::MAX);
 
+/// Expansions between two checks of the memory budget; see [`Budget::exhausted`].
+const MEMORY_CHECK_INTERVAL: u64 = 256;
+
+/// Bytes per mebibyte, the unit of [`SearchLimits::memory_mb`].
+const MIB: u64 = 1024 * 1024;
+
+/// Whether `bytes` of resident memory exceed a limit of `max_mib` mebibytes.
+///
+/// `bytes` is a `usize`, which is at most 64 bits wide on every supported target, so the
+/// conversion cannot fail; the `u64::MAX` fallback only exists for wider `usize`s.
+fn exceeds_mib(bytes: usize, max_mib: u64) -> bool {
+    u64::try_from(bytes).unwrap_or(u64::MAX) > max_mib.saturating_mul(MIB)
+}
+
 /// The limits of one search run, together with the instant the run started.
 pub(super) struct Budget<'l> {
     /// The caller's limits. `None` fields are unbounded.
     limits: &'l SearchLimits,
     /// When the search started; the reference point for the time budget and `elapsed`.
     start: Instant,
+    /// The expansion count at or after which the memory budget is read next. A counter
+    /// rather than a modulo, so a planner whose count jumps cannot skip the check.
+    next_memory_check: Cell<u64>,
 }
 
 impl<'l> Budget<'l> {
@@ -39,14 +57,17 @@ impl<'l> Budget<'l> {
         Self {
             limits,
             start: Instant::now(),
+            next_memory_check: Cell::new(0),
         }
     }
 
-    /// Returns `true` once the node budget or the time budget is used up.
+    /// Returns `true` once the node, time or memory budget is used up.
     ///
     /// The node budget is checked first and compares against
     /// [`SearchStats::nodes_expanded`] (`>=`), so a budget of `n` stops after the `n`-th
-    /// expansion.
+    /// expansion. The memory budget is checked on the first call and then once at least
+    /// [`MEMORY_CHECK_INTERVAL`] more expansions have happened, since reading the process's
+    /// memory costs a system call.
     pub(super) fn exhausted(&self, stats: &SearchStats) -> bool {
         let over_nodes = self
             .limits
@@ -58,6 +79,26 @@ impl<'l> Budget<'l> {
                 .limits
                 .time_budget
                 .is_some_and(|timeout| self.start.elapsed() >= timeout)
+            || self.over_memory(stats)
+    }
+
+    /// Whether the process uses more resident memory than [`SearchLimits::memory_mb`], read
+    /// only when the next check is due.
+    ///
+    /// Never `true` on platforms where the process's memory cannot be read.
+    fn over_memory(&self, stats: &SearchStats) -> bool {
+        let Some(max_mb) = self.limits.memory_mb else {
+            return false;
+        };
+
+        if stats.nodes_expanded < self.next_memory_check.get() {
+            return false;
+        }
+
+        self.next_memory_check
+            .set(stats.nodes_expanded.saturating_add(MEMORY_CHECK_INTERVAL));
+
+        memory_stats::memory_stats().is_some_and(|memory| exceeds_mib(memory.physical_mem, max_mb))
     }
 
     /// Ends the search with [`SearchOutcome::LimitReached`].
@@ -164,4 +205,22 @@ pub(super) fn reject_conditional_effects(task: &Task) -> Result<(), MiniplanErro
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The limit is in MiB: 4 MiB of memory is within a 4 MiB limit, one byte more is over,
+    /// and a KiB or GiB reading of the unit would land on the wrong side of these.
+    #[test]
+    fn memory_limit_is_in_mebibytes() {
+        let four_mib = 4 * 1024 * 1024;
+
+        assert!(!exceeds_mib(four_mib, 4));
+        assert!(exceeds_mib(four_mib + 1, 4));
+        assert!(!exceeds_mib(four_mib, 5));
+        assert!(exceeds_mib(1, 0));
+        assert!(!exceeds_mib(usize::MAX, u64::MAX));
+    }
 }

@@ -20,7 +20,7 @@ applyTo: "crates/miniplan/src/search.rs,crates/miniplan/src/search/**,crates/min
   optimal in `plan_validity.rs` must return shortest plans. Optimal planners that take a
   heuristic need an admissible one (`hmax`, `zero`, `blind`). `hff` and `hadd` are not
   admissible.
-- `SearchLimits` (time and node budgets) are checked in the main loop of every planner, and
+- `SearchLimits` (time, node and memory budgets) are checked in the main loop of every planner, and
   hitting one returns `LimitReached`, never a partial plan.
 - `SearchOutcome` is `#[non_exhaustive]`. New variants are a minor-version change, and
   examples matching on it keep a wildcard arm.

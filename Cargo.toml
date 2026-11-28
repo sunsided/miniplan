@@ -21,6 +21,7 @@ clap = { version = "4", features = ["derive"] }
 fixedbitset = "0.5"
 heuristic-search = "0.4"
 indexmap = "2"
+memory-stats = "1"
 miniplan = { version = "0.4.0", path = "crates/miniplan" }
 pddl = "0.5"
 pretty_assertions = "1"

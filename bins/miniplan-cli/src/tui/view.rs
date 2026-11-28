@@ -98,7 +98,8 @@ fn screen_layout(area: Rect) -> ScreenLayout {
     }
 }
 
-/// Splits the inside of the settings panel `outer` into its four rows.
+/// Splits the inside of the settings panel `outer` into its four rows: planner, heuristic,
+/// the four input fields and the solve button.
 fn config_rows(outer: Rect) -> Rc<[Rect]> {
     let inner = Rect {
         x: outer.x + 1,
@@ -112,7 +113,7 @@ fn config_rows(outer: Rect) -> Rc<[Rect]> {
         .constraints([
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Length(2),
         ])
         .split(inner)
@@ -337,6 +338,7 @@ fn render_solver_config(frame: &mut Frame, app: &mut App, outer: Rect, chunks: &
     let lines = vec![
         input_line(app, InputField::Timeout, "Timeout", &app.timeout_input),
         input_line(app, InputField::MaxNodes, "Max Nodes", &app.max_nodes_input),
+        input_line(app, InputField::MaxMemory, "Max MiB", &app.max_memory_input),
         input_line(app, InputField::OutputPath, "Output", &app.output_path),
     ];
     frame.render_widget(Paragraph::new(lines), chunks[2]);
