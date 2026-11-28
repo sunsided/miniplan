@@ -490,10 +490,11 @@ fn scrambled_eight_puzzle_is_five_moves_from_the_goal() {
     assert_eq!(plan.len(), 5);
 }
 
-/// Regression: GBFS with h^FF stalled on logistics with a few cities, because a truck
-/// "driving" to its own location adds and deletes its position (deletes win), which
-/// strands it, and h^FF rated those dead ends 0 instead of infinite. It used to hit 20 000
-/// expansions without a plan; it now follows the h^FF descent directly.
+/// Regression: GBFS with h^FF stalled on logistics with a few cities. A truck "driving" to
+/// its own location adds and deletes its position; while deletes won that stranded the
+/// truck, and h^FF rated those dead ends 0 instead of infinite. It used to hit 20 000
+/// expansions without a plan. Now h^FF rates dead ends as infinite and such a drive is a
+/// no-op (adds win), and GBFS follows the h^FF descent directly.
 #[test]
 fn gbfs_hff_avoids_dead_ends_on_logistics() {
     let task = ground_scaled_logistics(3, 4, 6);

@@ -173,27 +173,41 @@ impl State {
     }
 
     /// Apply an operator to produce the resulting state.
+    ///
+    /// As in PDDL, Fast Downward and VAL, all deletes are applied before all adds, so a
+    /// fact the operator both adds and deletes ends up true. Conditional effects fire when
+    /// their condition holds in `self`, the state before the operator, and take part in the
+    /// same two phases.
     #[must_use]
     pub fn apply(&self, op: &Operator) -> Self {
+        let fired: Vec<&CondEffect> = op
+            .conditional
+            .iter()
+            .filter(|cond| {
+                cond.cond_pos.0.ones().all(|b| self.0.contains(b))
+                    && cond.cond_neg.0.ones().all(|b| !self.0.contains(b))
+            })
+            .collect();
+
         let mut next = self.clone();
-        for bit in op.add.0.ones() {
-            next.0.set(bit, true);
-        }
-        for bit in op.del.0.ones() {
+        let deletes = op
+            .del
+            .0
+            .ones()
+            .chain(fired.iter().flat_map(|c| c.del.0.ones()));
+        for bit in deletes {
             next.0.set(bit, false);
         }
-        for cond in &op.conditional {
-            let cond_holds = cond.cond_pos.0.ones().all(|b| self.0.contains(b))
-                && cond.cond_neg.0.ones().all(|b| !self.0.contains(b));
-            if cond_holds {
-                for bit in cond.add.0.ones() {
-                    next.0.set(bit, true);
-                }
-                for bit in cond.del.0.ones() {
-                    next.0.set(bit, false);
-                }
-            }
+
+        let adds = op
+            .add
+            .0
+            .ones()
+            .chain(fired.iter().flat_map(|c| c.add.0.ones()));
+        for bit in adds {
+            next.0.set(bit, true);
         }
+
         next
     }
 
@@ -305,5 +319,64 @@ impl Task {
     #[must_use]
     pub fn num_facts(&self) -> usize {
         self.facts.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state over three facts with exactly `bits` set.
+    fn state(bits: &[usize]) -> State {
+        let mut s = State::new(3);
+        for &b in bits {
+            s.set(FactId(b), true);
+        }
+
+        s
+    }
+
+    /// An operator with the given add and delete effects and conditional effects.
+    fn op(add: &[usize], del: &[usize], conditional: Vec<CondEffect>) -> Operator {
+        Operator {
+            id: OpId(0),
+            name: "op".into(),
+            pre_pos: state(&[]),
+            pre_neg: state(&[]),
+            add: state(add),
+            del: state(del),
+            conditional,
+            cost: 1,
+        }
+    }
+
+    /// Deletes apply before adds, as in PDDL: a fact both added and deleted ends up true.
+    #[test]
+    fn add_wins_over_delete() {
+        let next = state(&[0]).apply(&op(&[0, 1], &[0, 2], vec![]));
+
+        assert_eq!(next, state(&[0, 1]));
+    }
+
+    /// Conditional effects join the same two phases and test their condition on the state
+    /// before the operator: a fired conditional delete cannot undo a plain add.
+    #[test]
+    fn conditional_effects_share_the_phases() {
+        let fires = CondEffect {
+            cond_pos: state(&[0]),
+            cond_neg: state(&[]),
+            add: state(&[2]),
+            del: state(&[1]),
+        };
+        let blocked = CondEffect {
+            cond_pos: state(&[]),
+            cond_neg: state(&[0]),
+            add: state(&[]),
+            del: state(&[2]),
+        };
+
+        let next = state(&[0]).apply(&op(&[1], &[0], vec![fires, blocked]));
+
+        assert_eq!(next, state(&[1, 2]));
     }
 }

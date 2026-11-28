@@ -378,3 +378,74 @@ fn generous_memory_limit_does_not_stop_the_search() {
         );
     }
 }
+
+/// An action that adds and deletes the same atom.
+const FLICKER: &str = "
+(define (domain flicker)
+    (:requirements :strips)
+    (:predicates (lit))
+    (:action flicker :parameters () :effect (and (lit) (not (lit)))))
+(define (problem flicker-1) (:domain flicker) (:init) (:goal (lit)))
+";
+
+/// Every planner applies deletes before adds, as PDDL does: an action that adds and deletes
+/// `lit` makes it true, so it alone solves the task. Before, deletes won and every planner
+/// called this task unsolvable.
+#[test]
+fn every_planner_lets_adds_win_over_deletes() {
+    let solver = Solver::new();
+    let (domain, problem) = load_combined_str(FLICKER).expect("fixture parses");
+
+    for kind in all_kinds() {
+        let outcome = solver
+            .solve_pddl(
+                &domain,
+                &problem,
+                &PlannerChoice::new(kind),
+                &SearchLimits::default(),
+            )
+            .expect("solve runs");
+        let SearchOutcome::Plan(plan, _) = outcome else {
+            panic!("{kind}: {outcome:?}");
+        };
+        assert_eq!(plan.len(), 1, "{kind}");
+    }
+}
+
+/// A goal `(not p)` with an action that deletes and re-adds `p` (so leaves it true) and one
+/// that really removes it.
+const READD: &str = "
+(define (domain readd)
+    (:requirements :strips :negative-preconditions)
+    (:predicates (p) (s))
+    (:action readd :parameters () :precondition (p) :effect (and (p) (s) (not (p))))
+    (:action remove :parameters () :precondition (p) :effect (not (p))))
+(define (problem readd-1) (:domain readd) (:init (p)) (:goal (not (p))))
+";
+
+/// Every planner, including the bidirectional ones that regress the goal, ends with the
+/// action that removes `p`: the one that deletes and re-adds it leaves `p` true.
+#[test]
+fn every_planner_ignores_deletes_that_are_added_back() {
+    let solver = Solver::new();
+    let (domain, problem) = load_combined_str(READD).expect("fixture parses");
+
+    for kind in all_kinds() {
+        let outcome = solver
+            .solve_pddl(
+                &domain,
+                &problem,
+                &PlannerChoice::new(kind),
+                &SearchLimits::default(),
+            )
+            .expect("solve runs");
+        let SearchOutcome::Plan(plan, _) = outcome else {
+            panic!("{kind}: {outcome:?}");
+        };
+        assert_eq!(
+            plan.steps.last().map(|s| s.op_name.as_str()),
+            Some("remove"),
+            "{kind}: {plan}"
+        );
+    }
+}

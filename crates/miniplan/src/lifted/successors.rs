@@ -72,22 +72,22 @@ impl LiftedTask {
 
     /// The state after applying `action` in `state`.
     ///
-    /// Adds are applied before deletes, so an atom both added and deleted ends up false,
-    /// as in [`State::apply`](crate::task::State::apply).
+    /// Deletes are applied before adds, so an atom both added and deleted ends up true, as
+    /// in [`State::apply`](crate::task::State::apply) and PDDL.
     #[must_use]
     pub fn apply(&self, state: &LiftedState, action: &LiftedAction) -> LiftedState {
         let schema = &self.schemas[action.schema];
         let mut next = state.clone();
         let mut args = Vec::new();
 
-        for pattern in &schema.add {
-            instantiate(pattern, &action.args, &mut args);
-            next.insert(pattern.predicate, &args);
-        }
-
         for pattern in &schema.del {
             instantiate(pattern, &action.args, &mut args);
             next.remove(pattern.predicate, &args);
+        }
+
+        for pattern in &schema.add {
+            instantiate(pattern, &action.args, &mut args);
+            next.insert(pattern.predicate, &args);
         }
 
         next

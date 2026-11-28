@@ -280,14 +280,14 @@ fn literals(facts: &crate::task::State, positive: bool) -> impl Iterator<Item = 
 
 /// Whether applying `op` leaves `literal` true.
 ///
-/// [`State::apply`](crate::task::State::apply) applies adds before deletes, so a fact in
-/// both sets ends up false.
+/// [`State::apply`](crate::task::State::apply) applies deletes before adds, so a fact in
+/// both sets ends up true.
 pub(super) fn operator_achieves(op: &Operator, literal: Literal) -> bool {
-    let deleted = op.del.0.contains(literal.fact);
+    let added = op.add.0.contains(literal.fact);
     if literal.positive {
-        op.add.0.contains(literal.fact) && !deleted
+        added
     } else {
-        deleted
+        op.del.0.contains(literal.fact) && !added
     }
 }
 
