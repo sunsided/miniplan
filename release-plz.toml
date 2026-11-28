@@ -4,7 +4,7 @@
 git_only = true
 # Release only when the release PR is merged, not on every push that bumps a version.
 release_always = false
-# Runs cargo-semver-checks on library crates; API breaks force a major bump.
+# Runs cargo-semver-checks on library crates; API breaks bump the minor in 0.x, the major from 1.0.
 semver_check = true
 changelog_update = true
 git_release_enable = true
@@ -13,8 +13,11 @@ git_release_type = "auto"
 # Release PR branches follow the branching model (release/*), not the default `release-plz-`.
 pr_branch_prefix = "release/"
 # Commits are imperative ("Add X", "Fix Y"), not Conventional Commits: map verbs to bumps.
-custom_minor_increment_regex = "^(Add|Introduce|Support|Allow|Implement|Expose)\\b"
-custom_major_increment_regex = "(?m)^BREAKING CHANGE:|^Break\\b"
+# shortcut: in 0.x a breaking change is a minor bump, but next_version applies
+# custom_major_increment_regex as a true major bump even in 0.x (0.4.1 -> 1.0.0). So
+# `BREAKING CHANGE:` lines and "Break ..." subjects bump the minor for now; move
+# "(?m)^BREAKING CHANGE:|^Break\\b" back to custom_major_increment_regex at 1.0.
+custom_minor_increment_regex = "^(Add|Introduce|Support|Allow|Implement|Expose|Break)\\b|(?m:^BREAKING CHANGE:)"
 # miniplan and miniplan-cli share one version and are always released together.
 
 [changelog]
