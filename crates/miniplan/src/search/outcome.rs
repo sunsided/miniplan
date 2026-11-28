@@ -25,6 +25,12 @@ pub(super) type ParentMap<T> = FxHashMap<T, (Option<T>, OpId)>;
 /// Sentinel operator stored with the root of a [`ParentMap`]. Never a real operator index.
 pub(super) const ROOT_OP: OpId = OpId(usize::MAX);
 
+/// Expansions between two checks of the memory budget; see [`Budget::exhausted`].
+const MEMORY_CHECK_INTERVAL: u64 = 256;
+
+/// Bytes per mebibyte, the unit of [`SearchLimits::memory_mb`].
+const MIB: u64 = 1024 * 1024;
+
 /// The limits of one search run, together with the instant the run started.
 pub(super) struct Budget<'l> {
     /// The caller's limits. `None` fields are unbounded.
@@ -42,11 +48,13 @@ impl<'l> Budget<'l> {
         }
     }
 
-    /// Returns `true` once the node budget or the time budget is used up.
+    /// Returns `true` once the node, time or memory budget is used up.
     ///
     /// The node budget is checked first and compares against
     /// [`SearchStats::nodes_expanded`] (`>=`), so a budget of `n` stops after the `n`-th
-    /// expansion.
+    /// expansion. The memory budget is checked on the first expansion and then every
+    /// [`MEMORY_CHECK_INTERVAL`] expansions, since reading the process's memory costs a
+    /// system call.
     pub(super) fn exhausted(&self, stats: &SearchStats) -> bool {
         let over_nodes = self
             .limits
@@ -58,6 +66,25 @@ impl<'l> Budget<'l> {
                 .limits
                 .time_budget
                 .is_some_and(|timeout| self.start.elapsed() >= timeout)
+            || self.over_memory(stats)
+    }
+
+    /// Whether the process uses more resident memory than [`SearchLimits::memory_mb`], read
+    /// only on the expansions where the memory budget is checked.
+    ///
+    /// Never `true` on platforms where the process's memory cannot be read.
+    fn over_memory(&self, stats: &SearchStats) -> bool {
+        let Some(max_mb) = self.limits.memory_mb else {
+            return false;
+        };
+
+        if stats.nodes_expanded % MEMORY_CHECK_INTERVAL != 1 {
+            return false;
+        }
+
+        memory_stats::memory_stats().is_some_and(|memory| {
+            u64::try_from(memory.physical_mem).unwrap_or(u64::MAX) > max_mb.saturating_mul(MIB)
+        })
     }
 
     /// Ends the search with [`SearchOutcome::LimitReached`].

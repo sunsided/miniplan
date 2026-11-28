@@ -116,6 +116,7 @@ impl App {
         match field {
             InputField::Timeout => &mut self.timeout_input,
             InputField::MaxNodes => &mut self.max_nodes_input,
+            InputField::MaxMemory => &mut self.max_memory_input,
             InputField::OutputPath => &mut self.output_path,
         }
     }
@@ -198,6 +199,7 @@ mod tests {
             AppFocus::ProblemList,
             AppFocus::InputField(InputField::Timeout),
             AppFocus::InputField(InputField::MaxNodes),
+            AppFocus::InputField(InputField::MaxMemory),
             AppFocus::InputField(InputField::OutputPath),
             AppFocus::SolveButton,
             AppFocus::CommandBar,
@@ -219,6 +221,7 @@ mod tests {
         let expected = [
             AppFocus::PlanScroll,
             AppFocus::InputField(InputField::OutputPath),
+            AppFocus::InputField(InputField::MaxMemory),
             AppFocus::InputField(InputField::MaxNodes),
             AppFocus::InputField(InputField::Timeout),
             AppFocus::ProblemList,

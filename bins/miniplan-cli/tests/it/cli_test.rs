@@ -438,3 +438,12 @@ fn list_planners_lists_lifted_planners() {
         assert!(stdout.contains(name), "{stdout} lacks {name}");
     }
 }
+
+/// `--max-memory` below what any process uses stops the search with exit code 2.
+#[test]
+fn solve_memory_limit_exits_2() {
+    let output = run(&["solve", &example("gripper.pddl"), "--max-memory", "1"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("Search limit reached."));
+}

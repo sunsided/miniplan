@@ -5,7 +5,7 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!     D[DomainList] --> P[ProblemList] --> T[Timeout] --> M[MaxNodes] --> O[OutputPath]
+//!     D[DomainList] --> P[ProblemList] --> T[Timeout] --> M[MaxNodes] --> R[MaxMemory] --> O[OutputPath]
 //!     O --> S[SolveButton] --> C[CommandBar] --> D
 //!     PS[PlanScroll] --> C
 //! ```
@@ -55,6 +55,8 @@ pub enum InputField {
     Timeout,
     /// Node expansion budget as an unsigned integer; empty means none.
     MaxNodes,
+    /// Resident memory limit in MiB as an unsigned integer; empty means none.
+    MaxMemory,
     /// Where `w` writes the plan; `-` means stdout.
     OutputPath,
 }
@@ -64,7 +66,8 @@ impl InputField {
     const fn next_focus(self) -> AppFocus {
         match self {
             Self::Timeout => AppFocus::InputField(Self::MaxNodes),
-            Self::MaxNodes => AppFocus::InputField(Self::OutputPath),
+            Self::MaxNodes => AppFocus::InputField(Self::MaxMemory),
+            Self::MaxMemory => AppFocus::InputField(Self::OutputPath),
             Self::OutputPath => AppFocus::SolveButton,
         }
     }
@@ -74,7 +77,8 @@ impl InputField {
         match self {
             Self::Timeout => AppFocus::ProblemList,
             Self::MaxNodes => AppFocus::InputField(Self::Timeout),
-            Self::OutputPath => AppFocus::InputField(Self::MaxNodes),
+            Self::MaxMemory => AppFocus::InputField(Self::MaxNodes),
+            Self::OutputPath => AppFocus::InputField(Self::MaxMemory),
         }
     }
 }
@@ -215,6 +219,8 @@ pub struct App {
     pub timeout_input: String,
     /// Raw text of the max-nodes field.
     pub max_nodes_input: String,
+    /// Raw text of the memory limit field, in MiB; empty means no limit.
+    pub max_memory_input: String,
     /// Format `w` writes the plan in.
     pub output_format: OutputFormat,
     /// Raw text of the output path field; `-` means stdout.
@@ -315,6 +321,7 @@ impl App {
             selected_heuristic: 0,
             timeout_input: "300s".to_string(),
             max_nodes_input: String::new(),
+            max_memory_input: String::new(),
             output_format: OutputFormat::Plain,
             output_path: "-".to_string(),
             heuristic_enabled: true,
@@ -563,7 +570,8 @@ impl App {
         })
     }
 
-    /// Parses the timeout and node budget fields; an empty field means no limit.
+    /// Parses the timeout, node budget and memory limit fields; an empty field means no
+    /// limit.
     fn search_limits(&mut self) -> Option<SearchLimits> {
         let time_budget = match parse_optional(&self.timeout_input, crate::duration::parse_duration)
         {
@@ -582,10 +590,18 @@ impl App {
             }
         };
 
+        let memory_mb = match parse_optional(&self.max_memory_input, str::parse::<u64>) {
+            Ok(n) => n,
+            Err(e) => {
+                self.set_flash_error(format!("Invalid max memory: {e}"));
+                return None;
+            }
+        };
+
         Some(SearchLimits {
             time_budget,
             node_budget,
-            memory_mb: None,
+            memory_mb,
         })
     }
 
@@ -878,9 +894,11 @@ mod tests {
 
         app.timeout_input = "2m".to_owned();
         app.max_nodes_input = "1000".to_owned();
+        app.max_memory_input = "512".to_owned();
         let limited = app.search_limits().expect("fields are valid");
         assert_eq!(limited.time_budget, Some(Duration::from_secs(120)));
         assert_eq!(limited.node_budget, Some(1000));
+        assert_eq!(limited.memory_mb, Some(512));
     }
 
     /// Heuristic planners get the selected heuristic; blind planners get none.

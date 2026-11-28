@@ -102,6 +102,10 @@ struct SolveArgs {
     #[arg(long)]
     max_nodes: Option<u64>,
 
+    /// Maximum resident memory of the process during the search, in MiB
+    #[arg(long, value_name = "MIB")]
+    max_memory: Option<u64>,
+
     /// Output file for the plan ("-" for stdout)
     #[arg(short = 'o', long, default_value = "-")]
     output: String,
@@ -182,7 +186,7 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
     let limits = SearchLimits {
         time_budget: args.timeout,
         node_budget: args.max_nodes,
-        memory_mb: None,
+        memory_mb: args.max_memory,
     };
     let choice = planner_choice(&args.planner, &args.heuristic)?;
 

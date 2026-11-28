@@ -334,3 +334,47 @@ fn hash_of(value: HValue) -> u64 {
 
     BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }
+
+/// Every planner, grounded and lifted, stops with `LimitReached` once the process uses more
+/// memory than `memory_mb`. A test process always uses more than 1 MiB, so the first check
+/// trips.
+#[test]
+fn every_planner_respects_the_memory_limit() {
+    let solver = Solver::new();
+    let (domain, problem) = load_combined_str(GRIPPER).expect("gripper parses");
+    let limits = SearchLimits {
+        memory_mb: Some(1),
+        ..SearchLimits::default()
+    };
+
+    for kind in all_kinds() {
+        let outcome = solver
+            .solve_pddl(&domain, &problem, &PlannerChoice::new(kind), &limits)
+            .expect("solve runs");
+        assert!(
+            matches!(outcome, SearchOutcome::LimitReached(_)),
+            "{kind}: {outcome:?}"
+        );
+    }
+}
+
+/// A memory limit far above what the search needs changes nothing.
+#[test]
+fn generous_memory_limit_does_not_stop_the_search() {
+    let solver = Solver::new();
+    let task = walk_task();
+    let limits = SearchLimits {
+        memory_mb: Some(1 << 20),
+        ..SearchLimits::default()
+    };
+
+    for kind in KINDS {
+        let outcome = solver
+            .solve_task(&task, &PlannerChoice::new(kind), &limits)
+            .expect("solve runs");
+        assert!(
+            matches!(outcome, SearchOutcome::Plan(..)),
+            "{kind}: {outcome:?}"
+        );
+    }
+}

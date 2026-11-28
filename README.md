@@ -162,6 +162,7 @@ Available heuristics:
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-t, --timeout` | — | Time budget (e.g. `30s`, `2m`) |
 | `--max-nodes` | — | Maximum nodes to expand |
+| `--max-memory` | — | Maximum resident memory of the process during the search, in MiB (checked every 256 expansions; grounding is not covered) |
 | `-o, --output` | `-` | Output file (`-` for stdout) |
 | `--format` | `plain` | Output format (`plain`, `ipc`, `json`); `pop` plans add `; order i < j` lines or a JSON `orderings` list |
 | `--stats` | — | Print search statistics to stderr |
@@ -175,7 +176,7 @@ Available heuristics:
 |------|--------|
 | 0 | Plan found |
 | 1 | Provably unsolvable |
-| 2 | Search limit reached (time or nodes) |
+| 2 | Search limit reached (time, nodes or memory) |
 | 3 | Unknown outcome |
 | 4 | An incomplete search (`lifted-iw`, `lifted-siw`) gave up without a plan |
 
