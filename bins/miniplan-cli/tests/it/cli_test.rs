@@ -386,3 +386,55 @@ fn list_planners_lists_heuristics() {
     assert!(stdout.contains("\nAvailable heuristics:\n"), "{stdout}");
     assert!(stdout.contains("  bibfs-uc"), "{stdout}");
 }
+
+/// A lifted planner solves without grounding and prints the plan in the grounder's format.
+#[test]
+fn solve_with_lifted_planner_prints_plan() {
+    let output = run(&[
+        "solve",
+        &example("gripper-small.pddl"),
+        "-p",
+        "lifted-astar",
+        "-H",
+        "hmax",
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stdout = stdout(&output);
+    assert!(stdout.starts_with("; cost = 7\n; length = 7\n"), "{stdout}");
+    assert!(stdout.contains("(pick("), "{stdout}");
+}
+
+/// An incomplete lifted search that gives up exits with code 4, not as unsolvable.
+#[test]
+fn solve_incomplete_search_gives_up_exits_4() {
+    let output = run(&["solve", &example("gripper.pddl"), "-p", "lifted-iw"]);
+
+    assert_eq!(output.status.code(), Some(4));
+    assert!(
+        stderr(&output).contains("No plan found (incomplete search gave up)."),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// `list-planners` lists the lifted planners in their own section.
+#[test]
+fn list_planners_lists_lifted_planners() {
+    let stdout = stdout(&run(&["list-planners"]));
+
+    assert!(
+        stdout.contains("Available lifted planners (no grounding):"),
+        "{stdout}"
+    );
+    for name in [
+        "lifted-bfs",
+        "lifted-gbfs",
+        "lifted-astar",
+        "lifted-iw",
+        "lifted-siw",
+        "lifted-bfws",
+    ] {
+        assert!(stdout.contains(name), "{stdout} lacks {name}");
+    }
+}

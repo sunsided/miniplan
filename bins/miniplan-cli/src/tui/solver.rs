@@ -5,8 +5,17 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 
 use miniplan::error::MiniplanError;
+use miniplan::lifted::LiftedTask;
 use miniplan::search::{PlannerChoice, SearchLimits, SearchOutcome, Solver};
 use miniplan::task::Task;
+
+/// The task a search runs on: grounded for the grounded planners, lifted for the lifted ones.
+pub enum SolveInput {
+    /// A grounded task, for [`Solver::solve_task`].
+    Grounded(Task),
+    /// A lifted task, for [`Solver::solve_lifted_task`].
+    Lifted(LiftedTask),
+}
 
 /// A message from the solver thread to the UI.
 pub enum SolverEvent {
@@ -14,12 +23,12 @@ pub enum SolverEvent {
     Done(Result<SearchOutcome, MiniplanError>),
 }
 
-/// Starts a search for `task` on a new thread and returns the channel its result arrives on.
+/// Starts a search for `input` on a new thread and returns the channel its result arrives on.
 ///
 /// Exactly one [`SolverEvent::Done`] is sent. Dropping the receiver cancels nothing: the
 /// thread runs to completion and its send fails silently.
 pub fn spawn_solver(
-    task: Task,
+    input: SolveInput,
     choice: PlannerChoice,
     limits: SearchLimits,
 ) -> Receiver<SolverEvent> {
@@ -27,7 +36,10 @@ pub fn spawn_solver(
     thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let solver = Solver::new();
-            solver.solve_task(&task, &choice, &limits)
+            match &input {
+                SolveInput::Grounded(task) => solver.solve_task(task, &choice, &limits),
+                SolveInput::Lifted(task) => solver.solve_lifted_task(task, &choice, &limits),
+            }
         }));
         let outcome = result.unwrap_or_else(|panic| Err(panic_error(panic.as_ref())));
         let _ = tx.send(SolverEvent::Done(outcome));
@@ -54,6 +66,7 @@ mod tests {
     use std::time::Duration;
 
     use miniplan::ground::ground;
+    use miniplan::lifted::lift;
     use miniplan::search::PlannerKind;
 
     use super::*;
@@ -70,7 +83,8 @@ mod tests {
 
     /// Spawns a BFS search for the gripper task with `limits` and waits for its one result.
     fn solve_in_background(limits: SearchLimits) -> Result<SearchOutcome, MiniplanError> {
-        let rx = spawn_solver(gripper_task(), PlannerChoice::new(PlannerKind::Bfs), limits);
+        let input = SolveInput::Grounded(gripper_task());
+        let rx = spawn_solver(input, PlannerChoice::new(PlannerKind::Bfs), limits);
         let SolverEvent::Done(result) = rx.recv_timeout(RECV_TIMEOUT).expect("solver answers");
 
         assert!(rx.recv().is_err(), "the channel closes after one event");
@@ -84,6 +98,22 @@ mod tests {
 
         let Ok(SearchOutcome::Plan(plan, _)) = result else {
             panic!("expected a plan");
+        };
+        assert_eq!(plan.len(), 7);
+    }
+
+    /// A lifted planner on the background thread solves the lifted gripper task.
+    #[test]
+    fn spawned_lifted_search_sends_plan() {
+        let bundle = bundle(&["gripper-small.pddl"]);
+        let task = lift(&bundle.domains[0].1, &bundle.problems[0].1).expect("gripper lifts");
+        let choice = PlannerChoice::new(PlannerKind::LiftedBfs);
+
+        let rx = spawn_solver(SolveInput::Lifted(task), choice, SearchLimits::default());
+        let SolverEvent::Done(result) = rx.recv_timeout(RECV_TIMEOUT).expect("solver answers");
+
+        let Ok(SearchOutcome::Plan(plan, _)) = result else {
+            panic!("expected a plan, got {result:?}");
         };
         assert_eq!(plan.len(), 7);
     }

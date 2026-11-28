@@ -440,6 +440,14 @@ fn outcome_lines(outcome: Option<&Result<SearchOutcome, String>>) -> Vec<Line<'s
             Line::from(format!("Expanded: {}", stats.nodes_expanded)),
             Line::from(format!("Time: {:?}", stats.elapsed)),
         ],
+        Some(Ok(SearchOutcome::NoPlanFound(stats))) => vec![
+            Line::from(Span::styled(
+                "No plan found (incomplete search)",
+                bold(Color::Yellow),
+            )),
+            Line::from(format!("Expanded: {}", stats.nodes_expanded)),
+            Line::from(format!("Time: {:?}", stats.elapsed)),
+        ],
         Some(Err(e)) => vec![
             Line::from(Span::styled("Error", bold(Color::Red))),
             Line::from(e.clone()),

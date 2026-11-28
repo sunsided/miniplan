@@ -5,7 +5,8 @@
 //! and `tui` starts the interactive terminal UI.
 //!
 //! `solve` exits with code 0 when a plan was found, 1 when the problem is unsolvable, 2 when
-//! a search limit was hit and 3 for an unknown outcome.
+//! a search limit was hit, 3 for an unknown outcome and 4 when an incomplete search (such as
+//! `lifted-iw`) gave up without a plan.
 
 #![forbid(unsafe_code)]
 
@@ -157,14 +158,14 @@ fn init_tracing(verbose: u8) {
         .init();
 }
 
-/// Runs the `solve` subcommand: load, ground, search, then report the outcome.
+/// Runs the `solve` subcommand: load, ground or lift, search, then report the outcome.
 ///
 /// Never returns on a completed search: the process exits with the code of the outcome
 /// (see the crate docs).
 ///
 /// # Errors
 ///
-/// Returns an error when the files cannot be loaded, the task cannot be grounded, the
+/// Returns an error when the files cannot be loaded, the task cannot be grounded or lifted, the
 /// planner name is unknown, the search fails or the plan cannot be written.
 fn cmd_solve(args: &SolveArgs) -> Result<()> {
     let solver = Solver::new();
@@ -178,13 +179,6 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
         problem.name().to_string()
     );
 
-    let task = ground(&domain, &problem).context("Failed to ground task")?;
-    tracing::info!(
-        "Grounded task: {} facts, {} operators",
-        task.num_facts(),
-        task.operators.len()
-    );
-
     let limits = SearchLimits {
         time_budget: args.timeout,
         node_budget: args.max_nodes,
@@ -193,8 +187,8 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
     let choice = planner_choice(&args.planner, &args.heuristic)?;
 
     let outcome = solver
-        .solve_task(&task, &choice, &limits)
-        .context("Search failed")?;
+        .solve_pddl(&domain, &problem, &choice, &limits)
+        .context("Failed to ground, lift or search the task")?;
 
     report_outcome(outcome, args)
 }
@@ -221,7 +215,8 @@ fn planner_choice(planner_name: &str, heuristic_name: &str) -> Result<PlannerCho
 
 /// Writes the plan or a failure message, prints statistics if asked, and exits the process.
 ///
-/// Exit codes: 0 plan found, 1 unsolvable, 2 limit reached, 3 unknown outcome.
+/// Exit codes: 0 plan found, 1 unsolvable, 2 limit reached, 3 unknown outcome, 4 an
+/// incomplete search found no plan.
 ///
 /// # Errors
 ///
@@ -251,6 +246,14 @@ fn report_outcome(outcome: SearchOutcome, args: &SolveArgs) -> Result<()> {
             }
 
             process::exit(2);
+        }
+        SearchOutcome::NoPlanFound(stats) => {
+            eprintln!("No plan found (incomplete search gave up).");
+            if args.stats {
+                print_short_stats(&stats);
+            }
+
+            process::exit(4);
         }
         _ => {
             eprintln!("Unknown search outcome.");
@@ -311,6 +314,12 @@ fn cmd_list_planners() {
 
     println!("Available planners:");
     for p in solver.registry.planners() {
+        println!("  {:<12} {}", p.name, p.description);
+    }
+
+    println!();
+    println!("Available lifted planners (no grounding):");
+    for p in solver.registry.lifted_planners() {
         println!("  {:<12} {}", p.name, p.description);
     }
 
