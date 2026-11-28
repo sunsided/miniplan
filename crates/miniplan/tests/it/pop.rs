@@ -7,7 +7,7 @@
 //! and in a second linearization of its partial order, which must be valid too.
 
 use miniplan::ground::ground;
-use miniplan::pddl_io::load_combined_str;
+use miniplan::pddl_io::{load_combined_str, load_combined_str_named};
 use miniplan::plan::Plan;
 use miniplan::search::{Planner, Pop, PopRanking, SearchLimits, SearchOutcome};
 use miniplan::task::Task;
@@ -21,6 +21,9 @@ const UNSOLVABLE_NODE_BUDGET: u64 = 200;
 
 /// The blocksworld example.
 const BLOCKSWORLD: &str = include_str!("../../../../examples/pddl/blocksworld.pddl");
+
+/// The air cargo example, used by the README's partial-order walkthrough.
+const AIR_CARGO: &str = include_str!("../../../../examples/pddl/air-cargo.pddl");
 
 /// The Sussman anomaly: C on A, A and B on the table; goal A on B on C. Solving either goal
 /// first undoes the other, so a planner has to interleave the work for both.
@@ -184,4 +187,29 @@ fn pop_solves_blocksworld_example() {
     };
 
     assert!(partial_order_is_sound(&task, &plan), "{plan}");
+}
+
+/// The README's walkthrough: on Air Cargo P2 the plan is three independent
+/// load-fly-unload chains, one per plane, with no ordering between the chains.
+#[test]
+fn pop_air_cargo_p2_is_three_independent_chains() {
+    let (domain, problem) =
+        load_combined_str_named(AIR_CARGO, None, Some("air-cargo-p2")).expect("example parses");
+    let task = ground(&domain, &problem).expect("example grounds");
+
+    let PopResult::Plan(plan) = run_pop(&task, None) else {
+        panic!("pop found no plan for air-cargo-p2");
+    };
+
+    assert!(partial_order_is_sound(&task, &plan), "{plan}");
+    let order = &plan
+        .partial_order
+        .as_ref()
+        .expect("pop reports an order")
+        .before;
+    assert_eq!(
+        order,
+        &[(0, 1), (1, 2), (3, 4), (4, 5), (6, 7), (7, 8)],
+        "{plan}"
+    );
 }

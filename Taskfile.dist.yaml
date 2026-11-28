@@ -309,6 +309,9 @@ tasks:
       - task: example:compare:nbs-heuristics
       - task: example:compare:bae-heuristics
       - task: example:lifted
+      - task: example:pop
+      - task: example:pop:ferry
+      - task: example:compare:pop
 
   example:blocksworld:
     desc: Solve the blocksworld-4 problem (4 blocks, tower stacking)
@@ -317,7 +320,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 
@@ -328,7 +331,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
     vars:
       PLANNER: '{{.PLANNER | default "bfs"}}'
 
@@ -339,7 +342,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 
@@ -395,7 +398,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
     vars:
       PLANNER: '{{.PLANNER | default "bfs"}}'
 
@@ -406,7 +409,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 
@@ -483,6 +486,25 @@ tasks:
       - echo ""
       - echo "=== logistics-large, lifted BFWS ==="
       - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-bfws --stats examples/pddl/logistics-large.pddl"
+
+  example:pop:
+    desc: "Air Cargo P2 with the partial-order planner: three independent load-fly-unload chains"
+    cmds:
+      - "{{.CARGO}} run --bin miniplan -- solve --planner pop --stats --problem air-cargo-p2 examples/pddl/air-cargo.pddl"
+
+  example:pop:ferry:
+    desc: "Ferry with the partial-order planner: one ferry forces a fully ordered plan"
+    cmds:
+      - "{{.CARGO}} run --bin miniplan -- solve --planner pop --stats examples/pddl/ferry.pddl"
+
+  example:compare:pop:
+    desc: Solve Air Cargo P2 with A* (a sequence) and POP (a partial order) side by side
+    cmds:
+      - echo "=== A* + hFF (one total order) ==="
+      - "{{.CARGO}} run --bin miniplan -- solve --planner astar --problem air-cargo-p2 examples/pddl/air-cargo.pddl"
+      - echo ""
+      - echo "=== POP (only the orderings the plan needs, as JSON) ==="
+      - "{{.CARGO}} run --bin miniplan -- solve --planner pop --format json --problem air-cargo-p2 examples/pddl/air-cargo.pddl"
 
   example:compare:
     desc: Solve gripper-4 with BFS and A* side by side
