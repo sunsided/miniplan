@@ -3,7 +3,7 @@ resolver = "2"
 members = ["bins/miniplan-cli", "crates/miniplan"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
 license = "EUPL-1.2"
@@ -21,7 +21,7 @@ fixedbitset = "0.5"
 heuristic-search = "0.4"
 indexmap = "2"
 memory-stats = "1"
-miniplan = { version = "0.4.1", path = "crates/miniplan" }
+miniplan = { version = "0.5.0", path = "crates/miniplan" }
 pddl = "0.5"
 pretty_assertions = "1"
 proptest = "1.12"
