@@ -155,6 +155,10 @@ struct Ranker {
     /// Relaxed cost of each fact from the initial state, by fact index: h^add for
     /// [`PopRanking::HAdd`], h^max otherwise. Infinite for facts no plan can reach.
     fact_cost: Vec<f64>,
+    /// Estimated cost of making each fact false, by fact index: 0 for facts false
+    /// initially, otherwise the cheapest deleter's cost plus its relaxed precondition
+    /// cost. Infinite when no deleter is relaxed-reachable.
+    false_cost: Vec<f64>,
 }
 
 impl Ranker {
@@ -164,8 +168,13 @@ impl Ranker {
             PopRanking::HAdd => rpg_add_fact_costs(task, &task.init),
             _ => rpg_fact_costs(task, &task.init),
         };
+        let false_cost = false_costs(task, &fact_cost, ranking == PopRanking::HAdd);
 
-        Self { ranking, fact_cost }
+        Self {
+            ranking,
+            fact_cost,
+            false_cost,
+        }
     }
 
     /// The priority of `plan`: its ranking step cost plus the estimates of its open
@@ -173,38 +182,68 @@ impl Ranker {
     ///
     /// Infinite when some open condition is unreachable even in the relaxation, which
     /// ignores deletes and negative preconditions, so such a plan has no completion.
-    fn priority(&self, task: &Task, plan: &PartialPlan) -> f64 {
+    fn priority(&self, plan: &PartialPlan) -> f64 {
         plan.rank_cost
             + plan
                 .open
                 .iter()
-                .map(|open| self.literal_cost(task, open.literal))
+                .map(|open| self.literal_cost(open.literal))
                 .sum::<f64>()
     }
 
-    /// The estimated cost of achieving `literal` from the initial state.
+    /// The estimated cost of achieving `literal` from the initial state: its relaxed cost
+    /// for a positive literal, the cost of its cheapest deleter for a negative one.
     ///
-    /// shortcut: a negative literal costs 0 if false initially and 1 otherwise; upgrade to
-    /// the cheapest deleter if domains with many negative conditions rank badly.
-    fn literal_cost(&self, task: &Task, literal: Literal) -> f64 {
-        let relaxed = self.fact_cost[literal.fact];
-        if literal.positive && relaxed.is_infinite() {
+    /// Infinite, whatever the ranking, when the literal cannot be achieved even in the
+    /// relaxation, so that such plans are pruned.
+    fn literal_cost(&self, literal: Literal) -> f64 {
+        let cost = if literal.positive {
+            self.fact_cost[literal.fact]
+        } else {
+            self.false_cost[literal.fact]
+        };
+        if cost.is_infinite() {
             return f64::INFINITY;
         }
 
         match self.ranking {
             PopRanking::Zero => 0.0,
             PopRanking::GoalCount => 1.0,
-            PopRanking::HAdd | PopRanking::HMax if literal.positive => relaxed,
-            PopRanking::HAdd | PopRanking::HMax => {
-                if task.init.0.contains(literal.fact) {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
+            PopRanking::HAdd | PopRanking::HMax => cost,
         }
     }
+}
+
+/// The cost of making each fact false from the initial state; see [`Ranker::false_cost`].
+///
+/// A deleter costs its operator cost plus its positive preconditions' relaxed costs, summed
+/// when `sum` and maximised otherwise, matching how `fact_cost` was aggregated.
+fn false_costs(task: &Task, fact_cost: &[f64], sum: bool) -> Vec<f64> {
+    let mut costs: Vec<f64> = (0..task.num_facts())
+        .map(|fact| {
+            if task.init.0.contains(fact) {
+                f64::INFINITY
+            } else {
+                0.0
+            }
+        })
+        .collect();
+
+    for op in &task.operators {
+        let pre = op.pre_pos.0.ones().map(|fact| fact_cost[fact]);
+        let pre = if sum {
+            pre.sum::<f64>()
+        } else {
+            pre.fold(0.0, f64::max)
+        };
+        let cost = f64::from(op.cost) + pre;
+
+        for fact in op.del.0.ones() {
+            costs[fact] = costs[fact].min(cost);
+        }
+    }
+
+    costs
 }
 
 /// Operators achieving each literal, indexed by [`literal_index`].
@@ -281,7 +320,7 @@ impl Search<'_> {
 
     /// Pushes `plan` with its priority, dropping it if it has no completion.
     fn push(&self, frontier: &mut BinaryHeap<OpenEntry<PartialPlan>>, plan: PartialPlan) {
-        let priority = self.ranker.priority(self.task, &plan);
+        let priority = self.ranker.priority(&plan);
         if priority.is_finite() {
             frontier.push(OpenEntry {
                 priority,

@@ -225,3 +225,25 @@ fn zero_cost_steps_are_planned_at_their_real_cost() {
     assert_eq!(names(&plan), ["free-a", "free-b"]);
     assert!(plan.cost.abs() < f64::EPSILON);
 }
+
+/// A negative goal on an initially true fact that nothing deletes has no completion, so the
+/// null plan is pruned and the search ends unsolvable.
+#[test]
+fn undeletable_negative_goal_is_unsolvable() {
+    let task = make_test_task(
+        2,
+        &[0],
+        &[1],
+        &[0],
+        vec![make_op(0, "make", &[], &[], &[1], &[], 1)],
+    );
+
+    let outcome = Pop::default()
+        .solve(&task, &SearchLimits::default())
+        .expect("pop accepts the task");
+
+    assert!(
+        matches!(outcome, SearchOutcome::Unsolvable(_)),
+        "{outcome:?}"
+    );
+}
