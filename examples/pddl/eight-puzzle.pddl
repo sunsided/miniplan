@@ -38,11 +38,11 @@
         ;; Goal state: t1 t2 t3 / t4 t5 t6 / t7 t8 blank, blank at p9
         ;; Scrambled: apply 5 random moves from goal to get a small-scramble instance
         ;; Goal configuration scrambled by: swap(p9,p6), swap(p6,p3), swap(p3,p2), swap(p2,p5), swap(p5,p8)
-        ;; Starting: t1 t5 t2 / t4 blank t6 / t7 t8 t3, blank at p5
+        ;; Starting: t1 t5 t2 / t4 t8 t3 / t7 blank t6, blank at p8
         (tile-at t1 p1) (tile-at t5 p2) (tile-at t2 p3)
-        (tile-at t4 p4) (tile-at t6 p6)
-        (tile-at t7 p7) (tile-at t8 p8) (tile-at t3 p9)
-        (blank-at p5))
+        (tile-at t4 p4) (tile-at t8 p5) (tile-at t3 p6)
+        (tile-at t7 p7) (tile-at t6 p9)
+        (blank-at p8))
     (:goal (and (tile-at t1 p1) (tile-at t2 p2) (tile-at t3 p3)
                 (tile-at t4 p4) (tile-at t5 p5) (tile-at t6 p6)
                 (tile-at t7 p7) (tile-at t8 p8) (blank-at p9)))

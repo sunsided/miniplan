@@ -248,15 +248,26 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 
 ## Examples
 
-Five PDDL problems are bundled in `examples/pddl/`:
+Eighteen PDDL files are bundled in `examples/pddl/`:
 
 | Problem | Domain | Recommended Planner |
 |---------|--------|---------------------|
 | `blocksworld.pddl` | Blocksworld | `astar` |
-| `gripper-small.pddl` | Gripper | `bfs` |
-| `gripper.pddl` | Gripper | `astar` |
-| `logistics.pddl` | Logistics | `bfs` |
-| `air-cargo.pddl` | Air Cargo | `astar` / `gbfs` |
+| `gripper-small.pddl` | Gripper (2 balls) | `bfs` |
+| `gripper.pddl` | Gripper (4 balls) | `astar` |
+| `logistics.pddl` | Logistics | `bfs` / `pop` |
+| `air-cargo.pddl` | Air Cargo (problems `air-cargo-p1` to `-p3`) | `astar` / `gbfs` / `pop` |
+| `ferry.pddl` | Ferry | `bfs` |
+| `rovers-small.pddl` | Rovers | `bfs` / `pop` |
+| `grid.pddl` | Grid with keys and locked doors (negative preconditions) | `astar` |
+| `hanoi.pddl` | Towers of Hanoi | `astar` |
+| `hanoi-derived.pddl` | Towers of Hanoi with a derived predicate | `astar` |
+| `eight-puzzle.pddl` | Eight puzzle (problems `eight-puzzle-easy`, `eight-puzzle-scrambled`) | `astar` |
+| `n-puzzle-small.pddl` | Eight puzzle, two moves from solved | `bfs` |
+| `have-cake.pddl` | Have cake and eat it: unsolvable on purpose | any (exit code 1) |
+| `zombies-survivors.pddl` | Numeric fluents: rejected, not supported yet | — |
+| `warehouse-small.pddl`, `warehouse.pddl`, `warehouse-large.pddl` | Warehouse robots and crates, 4×4 to 10×10 floor | `lifted-bfws` (see [Lifted planning](#lifted-planning)) |
+| `logistics-large.pddl` | Logistics, 5 cities of 8 locations | `lifted-bfws` |
 
 Run all examples via the Taskfile:
 
@@ -264,6 +275,40 @@ Run all examples via the Taskfile:
 task example        # Full demo sweep
 task example:blocksworld   # Single example
 ```
+
+### Partial-order plans
+
+`pop` returns only the orderings a plan needs. In Air Cargo P2 three planes each load, fly
+and unload their own cargo, so the plan is three independent chains:
+
+```text
+$ miniplan solve -p pop --problem air-cargo-p2 examples/pddl/air-cargo.pddl
+; cost = 9
+; length = 9
+(load(c3,p3,atl))
+(fly(p3,atl,sfo))
+(unload(c3,p3,sfo))
+(load(c2,p2,jfk))
+(fly(p2,jfk,sfo))
+(unload(c2,p2,sfo))
+(load(c1,p1,sfo))
+(fly(p1,sfo,jfk))
+(unload(c1,p1,jfk))
+; order 0 < 1
+; order 1 < 2
+; order 3 < 4
+; order 4 < 5
+; order 6 < 7
+; order 7 < 8
+```
+
+The steps are one valid sequence; any order that respects the `; order i < j` lines (0-based
+step indices) works too, so the three chains can run in parallel. On `ferry.pddl` the single
+ferry forces every step after the previous one. With `--format json` the same pairs come
+as an `orderings` list of `[i, j]` arrays. `task example:pop`, `task example:pop:ferry`
+and `task example:compare:pop` run these, and
+`cargo run -p miniplan --example partial_order` groups the steps into parallel layers from
+the library.
 
 ### Lifted planning
 
