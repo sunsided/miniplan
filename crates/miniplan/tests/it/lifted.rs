@@ -6,12 +6,18 @@
 //! state, then applies one action, chosen by a seeded generator, in both.
 
 use miniplan::ground::ground;
+use miniplan::heuristic::{HAdd, HMax};
 use miniplan::lifted::{LiftedAction, LiftedState, LiftedTask, lift};
 use miniplan::pddl_io::load_combined_str_named;
+use miniplan::plan::Plan;
+use miniplan::search::{
+    Heuristic, LiftedAlgorithm, LiftedHeuristic, LiftedPlanner, LiftedSearch, LiftedWidth,
+    SearchLimits, SearchOutcome, WidthAlgorithm,
+};
 use miniplan::task::{State, Task};
 use proptest::prelude::*;
 
-use crate::plan_validity::{graph_case, ground_case, prop_case};
+use crate::plan_validity::{cheapest_cost, graph_case, ground_case, prop_case};
 
 /// Steps per random walk.
 const WALK_STEPS: usize = 25;
@@ -98,6 +104,40 @@ fn grounded_successors(task: &Task, state: &State) -> Vec<String> {
     names
 }
 
+/// Compares the lifted h^add, h^max and h^FF of `lifted` with the grounded ones of
+/// `grounded`.
+///
+/// h^add and h^max must be equal, both infinite (`None` lifted) exactly when the goal is
+/// relaxed-unreachable. h^FF only has to agree on reachability: the grounded h^FF skips
+/// unreachable goal facts and is always finite, and relaxed plans may differ in ties.
+fn heuristics_agree(pair: &Pair, grounded: &State, lifted: &LiftedState) -> Result<(), String> {
+    for (name, ground_h, lifted_h) in [
+        ("hadd", &HAdd as &dyn Heuristic, LiftedHeuristic::HAdd),
+        ("hmax", &HMax, LiftedHeuristic::HMax),
+    ] {
+        let expected = ground_h.estimate(&pair.grounded, grounded);
+        let actual = lifted_h.estimate(&pair.lifted, lifted);
+        let agree = match actual {
+            None => !expected.is_finite(),
+            Some(v) => expected.is_finite() && (expected.0 - f64::from(v)).abs() < 1e-9,
+        };
+
+        if !agree {
+            return Err(format!("{name}: grounded {expected:?}, lifted {actual:?}"));
+        }
+    }
+
+    let reachable = HAdd.estimate(&pair.grounded, grounded).is_finite();
+    let hff = LiftedHeuristic::HFF.estimate(&pair.lifted, lifted);
+    if hff.is_some() != reachable {
+        return Err(format!(
+            "hff: lifted {hff:?}, goal relaxed-reachable: {reachable}"
+        ));
+    }
+
+    Ok(())
+}
+
 /// A small deterministic generator (`SplitMix64`), so walks are reproducible.
 fn next_random(seed: &mut u64) -> u64 {
     *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -122,6 +162,8 @@ fn walk(pair: &Pair, steps: usize, mut seed: u64) -> Result<(), String> {
                 "step {step}: lifted {names:?}\n grounded {expected:?}"
             ));
         }
+
+        heuristics_agree(pair, &grounded, &lifted).map_err(|e| format!("step {step}: {e}"))?;
 
         let goal = grounded.satisfies(&pair.grounded.goal_pos, &pair.grounded.goal_neg);
         if pair.lifted.is_goal(&lifted) != goal {
@@ -208,5 +250,206 @@ proptest! {
     ) {
         let pair = pair(&case.to_pddl(), None);
         prop_assert_eq!(walk(&pair, 10, seed), Ok(()));
+    }
+}
+
+/// The lifted planners under test, with whether each is complete and whether it promises
+/// cheapest plans.
+fn lifted_planners() -> Vec<(Box<dyn LiftedPlanner>, bool, bool)> {
+    vec![
+        (
+            Box::new(LiftedSearch::new(
+                LiftedAlgorithm::Bfs,
+                LiftedHeuristic::Zero,
+            )),
+            true,
+            false,
+        ),
+        (
+            Box::new(LiftedSearch::new(
+                LiftedAlgorithm::Gbfs,
+                LiftedHeuristic::HFF,
+            )),
+            true,
+            false,
+        ),
+        (
+            Box::new(LiftedSearch::new(
+                LiftedAlgorithm::Gbfs,
+                LiftedHeuristic::GoalCount,
+            )),
+            true,
+            false,
+        ),
+        (
+            Box::new(LiftedSearch::new(
+                LiftedAlgorithm::Astar,
+                LiftedHeuristic::HMax,
+            )),
+            true,
+            true,
+        ),
+        (
+            Box::new(LiftedSearch::new(
+                LiftedAlgorithm::Astar,
+                LiftedHeuristic::Zero,
+            )),
+            true,
+            true,
+        ),
+        (
+            Box::new(LiftedWidth::new(WidthAlgorithm::Bfws, 2)),
+            true,
+            false,
+        ),
+        (
+            Box::new(LiftedWidth::new(WidthAlgorithm::Iw, 1)),
+            false,
+            false,
+        ),
+        (
+            Box::new(LiftedWidth::new(WidthAlgorithm::Siw, 2)),
+            false,
+            false,
+        ),
+    ]
+}
+
+/// Whether `plan` reaches the goal of `task` when its steps are executed by name.
+fn plan_reaches_goal_by_name(task: &Task, plan: &Plan) -> bool {
+    let mut state = task.init.clone();
+    for step in &plan.steps {
+        let Some(op) = task
+            .operators
+            .iter()
+            .find(|op| op.name == step.op_name && state.applicable(op))
+        else {
+            return false;
+        };
+
+        state = state.apply(op);
+    }
+
+    state.satisfies(&task.goal_pos, &task.goal_neg)
+}
+
+/// Checks every lifted planner on `pair` against the oracle's cheapest cost `cheapest`
+/// (`None` for unsolvable).
+fn check_lifted_planners(pair: &Pair, cheapest: Option<f64>) -> Result<(), TestCaseError> {
+    for (mut planner, complete, optimal) in lifted_planners() {
+        let name = planner.name().to_owned();
+        let outcome = planner
+            .solve(&pair.lifted, &SearchLimits::default())
+            .expect("lifted planner accepts the task");
+
+        match outcome {
+            SearchOutcome::Plan(plan, stats) => {
+                prop_assert!(cheapest.is_some(), "{} planned an unsolvable task", name);
+                prop_assert!(
+                    plan_reaches_goal_by_name(&pair.grounded, &plan),
+                    "{} invalid plan {}",
+                    name,
+                    plan
+                );
+                prop_assert_eq!(stats.plan_length, plan.len());
+                prop_assert!(plan.steps.iter().all(|s| s.op_id.is_none()));
+                if optimal {
+                    let best = cheapest.expect("checked above");
+                    prop_assert!(
+                        (plan.cost - best).abs() < 1e-9,
+                        "{} cost {} > {}",
+                        name,
+                        plan.cost,
+                        best
+                    );
+                }
+            }
+            SearchOutcome::Unsolvable(_) => {
+                prop_assert!(complete, "incomplete {} claimed unsolvability", name);
+                prop_assert!(cheapest.is_none(), "{} gave up on a solvable task", name);
+            }
+            SearchOutcome::NoPlanFound(_) => prop_assert!(!complete, "complete {} gave up", name),
+            other => prop_assert!(false, "{} returned {:?}", name, other),
+        }
+    }
+
+    Ok(())
+}
+
+proptest! {
+    /// On graph walks every lifted planner returns valid plans, the complete ones agree with
+    /// the oracle on solvability, and the optimal ones find shortest plans.
+    #[test]
+    fn lifted_planners_agree_with_oracle_on_graph_walks(case in graph_case()) {
+        let grounded = ground_case(&case);
+        let (domain, problem) =
+            load_combined_str_named(&case.to_pddl(), None, None).expect("generated PDDL parses");
+        let pair = Pair { grounded, lifted: lift(&domain, &problem).expect("lifts") };
+        #[expect(clippy::cast_precision_loss, reason = "generated plans are short")]
+        let shortest = case.shortest_path_len().map(|len| len as f64);
+        check_lifted_planners(&pair, shortest)?;
+    }
+
+    /// On propositional tasks with negative preconditions and costs, likewise, with the
+    /// cheapest cost as the optimality oracle.
+    #[test]
+    fn lifted_planners_agree_with_oracle_on_propositional_tasks(case in prop_case()) {
+        let pair = pair(&case.to_pddl(), None);
+        #[expect(clippy::cast_precision_loss, reason = "generated costs are tiny")]
+        let cheapest = cheapest_cost(&pair.grounded).map(|cost| cost as f64);
+        check_lifted_planners(&pair, cheapest)?;
+    }
+}
+
+/// Every complete lifted planner solves the small bundled examples with a valid plan.
+#[test]
+fn lifted_planners_solve_examples() {
+    for (file, problem) in [
+        ("gripper-small.pddl", None),
+        ("blocksworld.pddl", None),
+        ("logistics.pddl", None),
+        ("ferry.pddl", None),
+        ("grid.pddl", None),
+        ("air-cargo.pddl", Some("air-cargo-p1")),
+    ] {
+        let pair = pair(&example(file), problem);
+        for (mut planner, complete, _) in lifted_planners() {
+            if !complete || planner.name() == "lifted-bfs" || planner.name() == "lifted-astar" {
+                continue;
+            }
+
+            let outcome = planner
+                .solve(&pair.lifted, &SearchLimits::default())
+                .expect("lifted planner accepts the task");
+            let SearchOutcome::Plan(plan, _) = outcome else {
+                panic!("{} on {file}: {outcome:?}", planner.name());
+            };
+            assert!(
+                plan_reaches_goal_by_name(&pair.grounded, &plan),
+                "{} on {file}",
+                planner.name()
+            );
+        }
+    }
+}
+
+/// A node budget stops lifted search with `LimitReached`, for both engines.
+#[test]
+fn lifted_planners_respect_the_node_budget() {
+    let pair = pair(&example("gripper.pddl"), None);
+    let limits = SearchLimits {
+        node_budget: Some(3),
+        ..SearchLimits::default()
+    };
+
+    for (mut planner, _, _) in lifted_planners() {
+        let outcome = planner
+            .solve(&pair.lifted, &limits)
+            .expect("accepts the task");
+        assert!(
+            matches!(outcome, SearchOutcome::LimitReached(_)),
+            "{}: {outcome:?}",
+            planner.name()
+        );
     }
 }

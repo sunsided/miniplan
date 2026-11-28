@@ -19,6 +19,7 @@
 //!     apply --> succ
 //! ```
 
+mod relaxed;
 mod state;
 mod successors;
 mod task;
@@ -30,6 +31,9 @@ pub use task::{
     Arg, AtomPattern, GroundAtom, LiftedTask, ObjectId, Parameter, Predicate, PredicateId, Schema,
 };
 pub use translate::lift;
+
+pub(crate) use relaxed::{Aggregate, Exploration};
+pub(crate) use successors::instantiate;
 
 #[cfg(test)]
 mod tests;

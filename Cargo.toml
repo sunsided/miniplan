@@ -19,6 +19,7 @@ assert_cmd = "2"
 bitflags = "2"
 clap = { version = "4", features = ["derive"] }
 fixedbitset = "0.5"
+heuristic-search = "0.4"
 indexmap = "2"
 miniplan = { version = "0.3.0", path = "crates/miniplan" }
 pddl = "0.5"
@@ -31,6 +32,7 @@ tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+width-search = "0.4"
 
 [workspace.lints.rust]
 missing_docs = "warn"

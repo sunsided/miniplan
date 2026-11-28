@@ -70,6 +70,11 @@ impl<'l> Budget<'l> {
         SearchOutcome::Unsolvable(self.stamp(stats))
     }
 
+    /// Ends the search with [`SearchOutcome::NoPlanFound`].
+    pub(super) fn no_plan_found(&self, stats: SearchStats) -> SearchOutcome {
+        SearchOutcome::NoPlanFound(self.stamp(stats))
+    }
+
     /// Ends the search with `plan`, recording its cost and length in the stats.
     pub(super) fn plan(&self, plan: Plan, mut stats: SearchStats) -> SearchOutcome {
         stats.plan_cost = plan.cost;

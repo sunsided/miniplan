@@ -1,6 +1,6 @@
 [package]
 name = "miniplan"
-description = "Grounded classical PDDL planner library with breadth-first, A*, greedy best-first and bidirectional search and h^FF, h^add and h^max heuristics"
+description = "Classical PDDL planner library: grounded breadth-first, A*, greedy best-first, bidirectional and partial-order search, and lifted search without grounding, with h^FF, h^add and h^max heuristics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,8 @@ fixedbitset.workspace = true
 rustc-hash.workspace = true
 indexmap.workspace = true
 bitflags.workspace = true
+heuristic-search.workspace = true
+width-search.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
