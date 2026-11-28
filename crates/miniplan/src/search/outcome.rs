@@ -94,7 +94,7 @@ pub(super) fn plan_from_ops(ops: &[OpId], task: &Task) -> Plan {
     for &op_id in ops {
         if let Some(op) = task.operators.get(op_id.0) {
             plan.steps.push(PlanStep {
-                op_id,
+                op_id: Some(op_id),
                 op_name: op.name.clone(),
             });
             total_cost += f64::from(op.cost);

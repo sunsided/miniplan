@@ -90,11 +90,11 @@ mod tests {
         Plan {
             steps: vec![
                 PlanStep {
-                    op_id: OpId(0),
+                    op_id: Some(OpId(0)),
                     op_name: "move(a,b)".to_owned(),
                 },
                 PlanStep {
-                    op_id: OpId(1),
+                    op_id: Some(OpId(1)),
                     op_name: "pick(x,b)".to_owned(),
                 },
             ],

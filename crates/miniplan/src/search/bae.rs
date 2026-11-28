@@ -356,8 +356,8 @@ mod tests {
         let (bae_plan, _) = expect_plan(bae_outcome);
         let (uc_plan, _) = expect_plan(uc_outcome);
         assert_eq!(bae_plan.len(), uc_plan.len());
-        assert_eq!(bae_plan.steps[0].op_id, OpId(0));
-        assert_eq!(bae_plan.steps[1].op_id, OpId(1));
+        assert_eq!(bae_plan.steps[0].op_id, Some(OpId(0)));
+        assert_eq!(bae_plan.steps[1].op_id, Some(OpId(1)));
     }
 
     #[test]
@@ -382,8 +382,8 @@ mod tests {
             SearchOutcome::Plan(plan, _) => {
                 assert_eq!(plan.cost, 2.0);
                 assert_eq!(plan.len(), 2);
-                assert_eq!(plan.steps[0].op_id, OpId(1));
-                assert_eq!(plan.steps[1].op_id, OpId(3));
+                assert_eq!(plan.steps[0].op_id, Some(OpId(1)));
+                assert_eq!(plan.steps[1].op_id, Some(OpId(3)));
             }
             _ => panic!("expected a plan"),
         }

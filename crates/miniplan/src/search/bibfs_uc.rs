@@ -300,8 +300,8 @@ mod tests {
 
         let (bibfs_plan, bfs_plan) = run_both(&task);
         assert_eq!(bibfs_plan.len(), bfs_plan.len());
-        assert_eq!(bibfs_plan.steps[0].op_id, OpId(0));
-        assert_eq!(bibfs_plan.steps[1].op_id, OpId(1));
+        assert_eq!(bibfs_plan.steps[0].op_id, Some(OpId(0)));
+        assert_eq!(bibfs_plan.steps[1].op_id, Some(OpId(1)));
     }
 
     #[test]

@@ -23,18 +23,20 @@ use crate::task::OpId;
 
 /// A single step in a [`Plan`].
 ///
-/// A `PlanStep` names one grounded-operator application inside a plan.
-/// The `op_id` is the authoritative identifier (an index into the
-/// [`Task`](crate::task::Task)'s operator list), while `op_name` is a
+/// A `PlanStep` names one operator application inside a plan. For plans of
+/// the grounded planners, `op_id` is the authoritative identifier (an index
+/// into the [`Task`](crate::task::Task)'s operator list) and `op_name` a
 /// redundant, pretty-printed copy carried along so that plans can be
-/// displayed or serialised without needing the originating `Task`.
+/// displayed or serialised without needing the originating `Task`. Lifted
+/// planners never build a `Task`, so their steps have only the name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanStep {
-    /// The operator ID that identifies this step.
+    /// The operator ID that identifies this step, or `None` for a step of a
+    /// lifted planner.
     ///
     /// Indexes into `crate::task::Task::operators` of the task that
     /// produced this plan. See [`OpId`] for details.
-    pub op_id: OpId,
+    pub op_id: Option<OpId>,
     /// A human-readable operator name (typically [`Operator::name`](crate::task::Operator::name),
     /// e.g. `"move-A-B"`).
     ///
@@ -67,7 +69,7 @@ pub struct PlanStep {
 /// assert_eq!(plan.cost, 0.0);
 ///
 /// let mut plan = Plan::new();
-/// plan.steps.push(PlanStep { op_id: OpId(0), op_name: "pick".into() });
+/// plan.steps.push(PlanStep { op_id: Some(OpId(0)), op_name: "pick".into() });
 /// plan.cost = 1.0;
 /// assert!(!plan.is_empty());
 /// assert_eq!(plan.len(), 1);
@@ -191,8 +193,8 @@ impl Plan {
 /// use miniplan::task::OpId;
 ///
 /// let mut plan = Plan::new();
-/// plan.steps.push(PlanStep { op_id: OpId(0), op_name: "pick".into() });
-/// plan.steps.push(PlanStep { op_id: OpId(1), op_name: "place".into() });
+/// plan.steps.push(PlanStep { op_id: Some(OpId(0)), op_name: "pick".into() });
+/// plan.steps.push(PlanStep { op_id: Some(OpId(1)), op_name: "place".into() });
 /// plan.cost = 2.0;
 ///
 /// assert_eq!(

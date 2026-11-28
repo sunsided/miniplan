@@ -181,7 +181,7 @@ mod tests {
         Plan {
             steps: (0..len)
                 .map(|i| PlanStep {
-                    op_id: OpId(i),
+                    op_id: Some(OpId(i)),
                     op_name: format!("step-{i}"),
                 })
                 .collect(),
