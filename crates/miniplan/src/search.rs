@@ -165,6 +165,10 @@ bitflags! {
 #[derive(Debug, Clone)]
 pub struct SearchLimits {
     /// Maximum wall-clock time for the search.
+    ///
+    /// Checked between expansions, so a search can overrun it by one expansion: one
+    /// state's successor generation and heuristic evaluations. The width-based lifted
+    /// planners also drain their open list once it is used up, which adds a little more.
     pub time_budget: Option<Duration>,
     /// Maximum number of nodes to expand.
     pub node_budget: Option<u64>,
