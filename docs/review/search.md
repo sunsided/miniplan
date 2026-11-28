@@ -1,6 +1,6 @@
 ---
 title: Planners and heuristics
-applyTo: "crates/miniplan/src/search.rs,crates/miniplan/src/search/**,crates/miniplan/src/heuristic.rs,crates/miniplan/src/heuristic/**,crates/miniplan/tests/it/plan_validity.rs,crates/miniplan/tests/it/pop.rs,crates/miniplan/benches/**"
+applyTo: "crates/miniplan/src/search.rs,crates/miniplan/src/search/**,crates/miniplan/src/heuristic.rs,crates/miniplan/src/heuristic/**,crates/miniplan/tests/it/plan_validity.rs,crates/miniplan/tests/it/pop.rs,crates/miniplan/tests/it/lifted.rs,crates/miniplan/src/lifted.rs,crates/miniplan/src/lifted/**,crates/miniplan/benches/**"
 summary: Termination, optimality claims, limits, and the property tests that back them.
 ---
 
@@ -33,3 +33,10 @@ summary: Termination, optimality claims, limits, and the property tests that bac
   after).
 - Grounding semantics belong to the task model, not to individual planners. A planner must
   not reinterpret operators.
+- Lifted planners (`lifted-*`) follow the same rules. `lifted-iw` and `lifted-siw` are
+  incomplete: when they give up they return `NoPlanFound`, never `Unsolvable`.
+- `lift` is a second reading of PDDL next to `ground`. The two must agree on everything a
+  planner can observe: object order and names, one schema per precondition disjunct,
+  equality, adds before deletes, and dropping atoms outside the fact universe. The
+  successor- and heuristic-equivalence tests in `tests/it/lifted.rs` guard this; a change to
+  either side keeps them passing.

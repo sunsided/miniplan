@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! A grounded, classical PDDL planner library built around the [`pddl`](https://crates.io/crates/pddl) crate.
+//! A classical PDDL planner library built around the [`pddl`](https://crates.io/crates/pddl) crate.
 //!
 //! `miniplan` is primarily a **planner** — it takes a parsed PDDL domain and problem,
 //! grounds them into a state-space representation, and solves them using a collection
-//! of search algorithms (planners) and heuristic functions. PDDL parsing and loading
+//! of search algorithms (planners) and heuristic functions. Its lifted planners skip
+//! grounding and search a [`lifted::LiftedTask`] instead; [`search::Solver::solve_pddl`]
+//! picks the right path for any planner. PDDL parsing and loading
 //! utilities are re-exported from the `pddl` crate for convenience.
 //!
 //! # Architecture
@@ -21,6 +23,8 @@
 //!   partial-order planning) and the planner registry.
 //! - [`heuristic`] — heuristic functions (h^add, h^max, h^FF, etc.).
 //! - [`ground`] — grounding functions that convert PDDL to a state-space representation.
+//! - [`lifted`] — the lifted task, its translation from PDDL and lifted successor
+//!   generation, for the lifted planners.
 //! - [`task`] — grounded task representation (facts, operators, states).
 //! - [`plan`] — plan representation and formatting.
 //! - [`pddl_io`] — convenience wrappers around `pddl::Parser` for loading PDDL

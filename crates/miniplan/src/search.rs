@@ -2,14 +2,16 @@
 //!
 //! This module provides a collection of search algorithms (planners) for solving
 //! PDDL planning tasks. It includes unidirectional planners like BFS and A*,
-//! bidirectional planners like `BiDij`, NBS, and BAE*, and the plan-space
-//! partial-order planner [`Pop`].
+//! bidirectional planners like `BiDij`, NBS, and BAE*, the plan-space
+//! partial-order planner [`Pop`], and lifted planners ([`LiftedSearch`],
+//! [`LiftedWidth`]) that search a [`LiftedTask`] without grounding it.
 //!
 //! # Entry points
 //!
 //! - [`Registry`] — a plugin-style registry of planners and heuristics.
 //!   Use [`Registry::with_builtins`] to get all built-in algorithms.
 //! - [`Solver`] — high-level solver that uses a [`Registry`] to build and run planners.
+//!   [`Solver::solve_pddl`] grounds or lifts a parsed problem as the planner needs.
 //!
 //! # Using the registry
 //!
