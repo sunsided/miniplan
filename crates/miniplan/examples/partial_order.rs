@@ -45,8 +45,12 @@ fn main() {
 /// Groups the step indices of `plan` by their depth in the partial order: a step's layer is
 /// one past the deepest step that must run before it.
 ///
-/// The pairs of [`PartialOrder::before`](miniplan::plan::PartialOrder::before) always point
-/// forwards in `plan.steps`, so one pass in step order sees every predecessor first.
+/// One pass over the pairs suffices because of two invariants of
+/// [`PartialOrder::before`](miniplan::plan::PartialOrder::before): every pair `(i, j)` has
+/// `i < j`, and the pairs are sorted ascending. By the time a pair `(i, j)` is read, every
+/// pair `(k, i)` has `k < i` and so came earlier, so `depth[i]` is already final. The
+/// transitive reduction loses nothing here: an implied pair `(i, j)` adds no depth that
+/// the path through the intermediate steps does not already give.
 fn layers(plan: &Plan) -> Vec<Vec<usize>> {
     let before = plan
         .partial_order

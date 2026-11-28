@@ -304,7 +304,8 @@ $ miniplan solve -p pop --problem air-cargo-p2 examples/pddl/air-cargo.pddl
 
 The steps are one valid sequence; any order that respects the `; order i < j` lines (0-based
 step indices) works too, so the three chains can run in parallel. On `ferry.pddl` the single
-ferry forces every step after the previous one. `task example:pop`, `task example:pop:ferry`
+ferry forces every step after the previous one. With `--format json` the same pairs come
+as an `orderings` list of `[i, j]` arrays. `task example:pop`, `task example:pop:ferry`
 and `task example:compare:pop` run these, and
 `cargo run -p miniplan --example partial_order` groups the steps into parallel layers from
 the library.
