@@ -98,6 +98,28 @@ fn test_briefcase_parse_and_ground() {
     );
 }
 
+/// Regression: `(not (= ?m ?l))` with `?m = ?l` used to be dropped from the conjunction,
+/// so `mov-B` grounded with self-moves such as `mov-B(home,home)`.
+#[test]
+fn test_briefcase_inequality_excludes_self_moves() {
+    let domain = load_domain_str(BRIEFCASE_DOMAIN).expect("domain parses");
+    let problem = load_problem_str(BRIEFCASE_PROBLEM).expect("problem parses");
+    let task = ground(&domain, &problem).expect("grounding succeeds");
+
+    let moves: Vec<&str> = task
+        .operators
+        .iter()
+        .map(|op| op.name.as_str())
+        .filter(|name| name.starts_with("mov-B"))
+        .collect();
+
+    assert_eq!(moves.len(), 2, "{moves:?}");
+    assert!(
+        moves.iter().all(|name| !name.ends_with("(home,home)")),
+        "{moves:?}"
+    );
+}
+
 /// The simple domain parses and grounds to operators.
 #[test]
 fn test_simple_parse_and_ground() {

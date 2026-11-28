@@ -30,9 +30,9 @@ pub(super) struct LiteralSet {
 /// Converts a goal definition under `bindings` into disjunctive normal form.
 ///
 /// `and` multiplies out its operands, `or` concatenates them. Equalities are
-/// decided statically: a positive equality is dropped (always true), a negated
-/// one is false when both sides ground to the same name. Quantifiers are not
-/// expanded (see the module docs).
+/// decided statically from the names both sides ground to: a positive
+/// equality is true when they match, a negated one when they differ.
+/// Quantifiers are not expanded (see the module docs).
 ///
 /// # Errors
 ///
@@ -43,7 +43,7 @@ pub(super) fn walk_goal_description(
     bindings: &[Binding],
 ) -> Result<Vec<LiteralSet>, MiniplanError> {
     match gd {
-        GoalDescription::AtomicFormula(af) => Ok(vec![walk_atomic_formula(af, bindings)]),
+        GoalDescription::AtomicFormula(af) => Ok(walk_atomic_formula(af, bindings)),
         GoalDescription::Literal(lit) => Ok(walk_literal(lit, bindings)),
         GoalDescription::And(gds) => walk_conjunction(gds, bindings),
         GoalDescription::Or(gds) => {
@@ -95,23 +95,36 @@ fn walk_conjunction(
 /// Converts a literal into disjunctive normal form.
 fn walk_literal(lit: &Literal<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
     match lit {
-        Literal::AtomicFormula(af) => vec![walk_atomic_formula(af, bindings)],
+        Literal::AtomicFormula(af) => walk_atomic_formula(af, bindings),
         Literal::NotAtomicFormula(af) => walk_negated_atomic_formula(af, bindings),
     }
 }
 
 /// Converts a positive atomic formula into a single conjunction.
 ///
-/// Equalities are treated as constraints rather than facts and contribute no
-/// literal.
-fn walk_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> LiteralSet {
+/// A predicate yields one conjunction with the atom. An equality is a
+/// constraint rather than a fact and is decided right away: trivially true
+/// when both sides ground to the same name, unsatisfiable (no conjunction)
+/// otherwise.
+fn walk_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
     match af {
-        AtomicFormula::Equality(_) => LiteralSet::default(),
-        AtomicFormula::Predicate(pred) => LiteralSet {
+        AtomicFormula::Equality(eq) => {
+            if same_object(eq.first(), eq.second(), bindings) {
+                vec![LiteralSet::default()]
+            } else {
+                vec![]
+            }
+        }
+        AtomicFormula::Predicate(pred) => vec![LiteralSet {
             pos: vec![ground_atom(pred, bindings)],
             neg: Vec::new(),
-        },
+        }],
     }
+}
+
+/// Whether `first` and `second` ground to the same name under `bindings`.
+fn same_object(first: &Term, second: &Term, bindings: &[Binding]) -> bool {
+    term_to_string(first, bindings) == term_to_string(second, bindings)
 }
 
 /// Converts a negated atomic formula into disjunctive normal form.
@@ -121,9 +134,7 @@ fn walk_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> Litera
 fn walk_negated_atomic_formula(af: &AtomicFormula<Term>, bindings: &[Binding]) -> Vec<LiteralSet> {
     match af {
         AtomicFormula::Equality(eq) => {
-            let first = term_to_string(eq.first(), bindings);
-            let second = term_to_string(eq.second(), bindings);
-            if first == second {
+            if same_object(eq.first(), eq.second(), bindings) {
                 vec![]
             } else {
                 vec![LiteralSet::default()]
@@ -196,8 +207,7 @@ fn function_term_to_string(ft: &FunctionTerm, bindings: &[Binding]) -> String {
 /// disjunctions).
 ///
 /// Every pair of conjunctions is merged. If either side is empty (false), the
-/// product is empty; in that case the non-empty side is returned instead, so
-/// an unsatisfiable operand of `and` is effectively dropped.
+/// product is empty (false) too.
 fn cartesian_product_dnf(left: &[LiteralSet], right: &[LiteralSet]) -> Vec<LiteralSet> {
     let mut result = Vec::new();
     for l in left {
@@ -208,11 +218,6 @@ fn cartesian_product_dnf(left: &[LiteralSet], right: &[LiteralSet]) -> Vec<Liter
             neg.extend_from_slice(&r.neg);
             result.push(LiteralSet { pos, neg });
         }
-    }
-
-    if result.is_empty() {
-        result.extend_from_slice(left);
-        result.extend_from_slice(right);
     }
 
     result
@@ -244,4 +249,54 @@ fn atoms_to_state(atoms: &[Atom], task: &Task) -> State {
     }
 
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use pddl::Parser;
+
+    use super::*;
+
+    /// Parses `src` as a goal description.
+    fn goal(src: &str) -> GoalDescription {
+        GoalDescription::from_str(src).expect("goal parses")
+    }
+
+    /// The bindings `?a -> a`, `?b -> b`, `?c -> a`.
+    fn bindings() -> Vec<Binding> {
+        vec![
+            ("?a".into(), "a".into()),
+            ("?b".into(), "b".into()),
+            ("?c".into(), "a".into()),
+        ]
+    }
+
+    /// A positive equality holds exactly when both sides name the same object.
+    #[test]
+    fn positive_equality_is_decided() {
+        let holds = walk_goal_description(&goal("(= ?a ?c)"), &bindings()).unwrap();
+        let fails = walk_goal_description(&goal("(= ?a ?b)"), &bindings()).unwrap();
+
+        assert_eq!(holds.len(), 1);
+        assert!(fails.is_empty());
+    }
+
+    /// A false operand makes the whole conjunction false instead of being dropped.
+    #[test]
+    fn false_conjunct_falsifies_the_conjunction() {
+        let dnf =
+            walk_goal_description(&goal("(and (p ?a) (not (= ?a ?c)))"), &bindings()).unwrap();
+
+        assert!(dnf.is_empty(), "{dnf:?}");
+    }
+
+    /// A true inequality leaves the other conjuncts in place.
+    #[test]
+    fn true_inequality_keeps_the_conjunction() {
+        let dnf =
+            walk_goal_description(&goal("(and (p ?a) (not (= ?a ?b)))"), &bindings()).unwrap();
+
+        assert_eq!(dnf.len(), 1);
+        assert_eq!(dnf[0].pos, vec![("p".to_owned(), vec!["a".to_owned()])]);
+    }
 }
