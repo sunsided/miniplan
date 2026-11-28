@@ -308,6 +308,7 @@ tasks:
       - task: example:compare:nbs
       - task: example:compare:nbs-heuristics
       - task: example:compare:bae-heuristics
+      - task: example:lifted
 
   example:blocksworld:
     desc: Solve the blocksworld-4 problem (4 blocks, tower stacking)
@@ -452,6 +453,36 @@ tasks:
       - 'echo ""'
       - 'echo "=== A* + hFF (optimal: 13 actions, slower) ==="'
       - "{{.CARGO}} run --bin miniplan -- solve --planner astar --problem air-cargo-p3 --stats examples/pddl/air-cargo.pddl"
+
+  example:lifted:
+    desc: "Warehouse 7x7 (8673 grounded operators) with the lifted planners, which never ground it"
+    cmds:
+      - echo "=== lifted BFWS ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-bfws --stats examples/pddl/warehouse.pddl"
+      - echo ""
+      - echo "=== lifted SIW ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-siw --stats examples/pddl/warehouse.pddl"
+
+  example:compare:lifted:
+    desc: "Warehouse 7x7: grounded GBFS vs lifted GBFS vs lifted BFWS (h^add; tens of seconds)"
+    cmds:
+      - echo "=== grounded GBFS + h^add (grounds 8673 operators first) ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner gbfs --heuristic hadd --stats --timeout 120s examples/pddl/warehouse.pddl"
+      - echo ""
+      - echo "=== lifted GBFS + h^add ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-gbfs --heuristic hadd --stats --timeout 120s examples/pddl/warehouse.pddl"
+      - echo ""
+      - echo "=== lifted BFWS ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-bfws --stats examples/pddl/warehouse.pddl"
+
+  example:lifted:large:
+    desc: "Warehouse 10x10 and logistics-large (about 50000 grounded operators each) with lifted BFWS"
+    cmds:
+      - echo "=== warehouse-large, lifted BFWS ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-bfws --stats examples/pddl/warehouse-large.pddl"
+      - echo ""
+      - echo "=== logistics-large, lifted BFWS ==="
+      - "{{.CARGO}} run --release --bin miniplan -- solve --planner lifted-bfws --stats examples/pddl/logistics-large.pddl"
 
   example:compare:
     desc: Solve gripper-4 with BFS and A* side by side

@@ -23,7 +23,7 @@ use crate::plan_validity::{cheapest_cost, graph_case, ground_case, prop_case};
 const WALK_STEPS: usize = 25;
 
 /// The example problems the lifted translation supports: file, problem name.
-const EXAMPLES: [(&str, Option<&str>); 12] = [
+const EXAMPLES: [(&str, Option<&str>); 13] = [
     ("gripper.pddl", None),
     ("gripper-small.pddl", None),
     ("blocksworld.pddl", None),
@@ -36,6 +36,7 @@ const EXAMPLES: [(&str, Option<&str>); 12] = [
     ("air-cargo.pddl", Some("air-cargo-p1")),
     ("air-cargo.pddl", Some("air-cargo-p3")),
     ("eight-puzzle.pddl", Some("eight-puzzle-scrambled")),
+    ("warehouse-small.pddl", None),
 ];
 
 /// The briefcase world: a domain constant, `(not (= ?m ?l))` and upper-case object names in
@@ -411,6 +412,7 @@ fn lifted_planners_solve_examples() {
         ("ferry.pddl", None),
         ("grid.pddl", None),
         ("air-cargo.pddl", Some("air-cargo-p1")),
+        ("warehouse-small.pddl", None),
     ] {
         let pair = pair(&example(file), problem);
         for (mut planner, complete, _) in lifted_planners() {

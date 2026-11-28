@@ -265,6 +265,34 @@ task example        # Full demo sweep
 task example:blocksworld   # Single example
 ```
 
+### Lifted planning
+
+Four larger problems show where skipping grounding pays off. The grounder instantiates every
+typed binding of every action, so their size grows with the number of objects:
+
+| Problem | Contents | Grounded operators |
+|---------|----------|--------------------|
+| `warehouse-small.pddl` | 4×4 floor, 2 robots, 3 crates | 704 |
+| `warehouse.pddl` | 7×7 floor, 3 robots, 5 crates | 8 673 |
+| `warehouse-large.pddl` | 10×10 floor, 4 robots, 10 crates | 48 000 |
+| `logistics-large.pddl` | 5 cities of 8 locations, 5 trucks, 10 packages | 52 000 |
+
+In the warehouse, robots drive between adjacent floor cells, never two in one cell, and
+carry one crate at a time to the docks along the top row.
+
+Wall-clock times of one release-build run on one machine, with a 60 s limit, including
+grounding or lifting (plan length in brackets):
+
+| Problem | `gbfs -H hadd` | `lifted-gbfs -H hadd` | `lifted-siw` | `lifted-bfws` |
+|---------|----------------|-----------------------|--------------|---------------|
+| `warehouse.pddl` | 14.3 s (52) | 7.7 s (115) | 0.5 s (48) | 0.25 s (51) |
+| `warehouse-large.pddl` | limit | limit | 6.2 s (99) | 4.1 s (122) |
+| `logistics-large.pddl` | limit | 46 s (30) | 56 s (35) | 5.6 s (54) |
+
+On the small bundled problems grounding is instant and the grounded planners are faster.
+`task example:lifted`, `task example:compare:lifted` and `task example:lifted:large` run
+these.
+
 ## Development
 
 This project uses [Task](https://taskfile.dev/) for automation.
