@@ -489,3 +489,61 @@ fn scrambled_eight_puzzle_is_five_moves_from_the_goal() {
     let plan = solve(&mut Bfs::new(), &task).expect("the puzzle is solvable");
     assert_eq!(plan.len(), 5);
 }
+
+/// Regression: GBFS with h^FF stalled on logistics with a few cities, because a truck
+/// "driving" to its own location adds and deletes its position (deletes win), which
+/// strands it, and h^FF rated those dead ends 0 instead of infinite. It used to hit 20 000
+/// expansions without a plan; it now follows the h^FF descent directly.
+#[test]
+fn gbfs_hff_avoids_dead_ends_on_logistics() {
+    let task = ground_scaled_logistics(3, 4, 6);
+    let limits = SearchLimits {
+        node_budget: Some(200),
+        ..SearchLimits::default()
+    };
+
+    let outcome = Gbfs::new(Box::new(HFF))
+        .solve(&task, &limits)
+        .expect("gbfs accepts the task");
+
+    let SearchOutcome::Plan(plan, _) = outcome else {
+        panic!("gbfs with h^FF found no plan: {outcome:?}");
+    };
+    assert!(plan_reaches_goal(&task, &plan));
+}
+
+/// The bundled logistics domain with `cities` cities of `locations` locations each, one
+/// truck per city at its first location, and `packages` packages, each moved within its
+/// city.
+fn ground_scaled_logistics(cities: usize, locations: usize, packages: usize) -> Task {
+    let source = include_str!("../../../../examples/pddl/logistics.pddl");
+    let domain = &source[..source.find("(define (problem").expect("has a problem")];
+
+    let mut objects = String::new();
+    let mut init = String::new();
+    let mut goal = String::new();
+    for c in 0..cities {
+        for l in 0..locations {
+            let _ = write!(objects, " l{c}-{l} - location");
+            let _ = write!(init, " (loc-at l{c}-{l} c{c})");
+        }
+
+        let _ = write!(objects, " c{c} - city t{c} - truck");
+        let _ = write!(init, " (at t{c} l{c}-0)");
+    }
+
+    for p in 0..packages {
+        let c = p % cities;
+        let _ = write!(objects, " p{p} - package");
+        let _ = write!(init, " (at p{p} l{c}-0)");
+        let _ = write!(goal, " (at p{p} l{c}-{})", 1 + p % (locations - 1));
+    }
+
+    let src = format!(
+        "{domain}(define (problem scaled) (:domain logistics) (:objects{objects}) \
+         (:init{init}) (:goal (and{goal})))"
+    );
+    let (domain, problem) = load_combined_str(&src).expect("generated task parses");
+
+    ground(&domain, &problem).expect("generated task grounds")
+}

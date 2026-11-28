@@ -89,9 +89,9 @@ fn test_cli_check_with_problem_flag() {
 
 /// The plain plan `solve` prints for `gripper-small.pddl` with the default A* planner.
 const GRIPPER_PLAIN_PLAN: &str = "; cost = 7\n; length = 7\n\
-    (pick(ball2,rooma,left))\n(move(rooma,roomb))\n(drop(ball2,roomb,left))\n\
-    (move(roomb,rooma))\n(pick(ball1,rooma,left))\n(move(rooma,roomb))\n\
-    (drop(ball1,roomb,left))\n";
+    (pick(ball1,rooma,left))\n(move(rooma,roomb))\n(drop(ball1,roomb,left))\n\
+    (move(roomb,rooma))\n(pick(ball2,rooma,left))\n(move(rooma,roomb))\n\
+    (drop(ball2,roomb,left))\n";
 
 /// A domain and problem in one file whose goal no action can reach.
 const UNSOLVABLE_PDDL: &str = r"
@@ -163,7 +163,7 @@ fn solve_json_format() {
     let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
     assert_eq!(json["cost"], 7.0);
     assert_eq!(json["length"], 7);
-    assert_eq!(json["steps"][0], "pick(ball2,rooma,left)");
+    assert_eq!(json["steps"][0], "pick(ball1,rooma,left)");
     assert_eq!(json["steps"].as_array().map(Vec::len), Some(7));
 }
 
