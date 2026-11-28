@@ -475,3 +475,17 @@ fn bibfs_uc_reports_unreachable_goal_as_unsolvable() {
 
     assert!(solve(&mut BibfsUc::new(), &ground_case(&case)).is_none());
 }
+
+/// Regression: the scrambled eight puzzle's initial state did not match the five moves its
+/// comment lists, which made it unsolvable. It is five moves from the goal again.
+#[test]
+fn scrambled_eight_puzzle_is_five_moves_from_the_goal() {
+    let src = include_str!("../../../../examples/pddl/eight-puzzle.pddl");
+    let (domain, problem) =
+        miniplan::pddl_io::load_combined_str_named(src, None, Some("eight-puzzle-scrambled"))
+            .expect("example parses");
+    let task = ground(&domain, &problem).expect("example grounds");
+
+    let plan = solve(&mut Bfs::new(), &task).expect("the puzzle is solvable");
+    assert_eq!(plan.len(), 5);
+}
