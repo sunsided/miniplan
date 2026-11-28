@@ -130,11 +130,19 @@ impl<'t> Exploration<'t> {
     }
 
     /// The combined relaxed cost of schema `index`'s positive precondition under `args`.
+    ///
+    /// `args` must come from [`for_each_binding`] over this exploration, which only yields
+    /// bindings whose positive atoms are all reached, so every atom has a cost.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a positive precondition atom is unreached, which that join rules out.
     fn precondition_cost(&self, index: usize, args: &[ObjectId], aggregate: Aggregate) -> u64 {
         let mut atom = Vec::new();
         let costs = self.task.schemas[index].pre_pos.iter().map(|pattern| {
             instantiate(pattern, args, &mut atom);
-            self.cost(pattern.predicate, &atom).unwrap_or(0)
+            self.cost(pattern.predicate, &atom)
+                .expect("the join only yields bindings with reached preconditions")
         });
 
         match aggregate {

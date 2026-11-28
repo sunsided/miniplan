@@ -132,3 +132,20 @@ fn unsupported_features_are_rejected() {
         );
     }
 }
+
+/// A fully ground positive atom binds no parameter; the free parameters range over their
+/// type and the negative atom is checked on every complete binding.
+#[test]
+fn negative_atom_over_free_parameters_is_checked_per_binding() {
+    let task = lift_src(
+        "(define (domain g) (:requirements :strips :negative-preconditions)
+           (:predicates (p ?x ?y) (done))
+           (:action a :parameters (?x ?y)
+              :precondition (and (p a b) (not (p ?x ?y)))
+              :effect (done)))
+         (define (problem g1) (:domain g) (:objects a b) (:init (p a b)) (:goal (done)))",
+    )
+    .expect("lifts");
+
+    assert_eq!(initial_actions(&task), ["a(a,a)", "a(b,a)", "a(b,b)"]);
+}
