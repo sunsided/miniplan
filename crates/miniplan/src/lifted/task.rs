@@ -87,8 +87,9 @@ pub struct Schema {
     pub del: Vec<AtomPattern>,
     /// The action cost, from `(increase (total-cost) n)`, else 1.
     pub cost: u32,
-    /// The order in which [`Schema::pre_pos`] is joined: static atoms first, then the atoms
-    /// that bind the fewest new parameters. Indices into `pre_pos`.
+    /// The order in which [`Schema::pre_pos`] is joined: repeatedly the atom that binds the
+    /// fewest new parameters, static atoms first among equals, then declaration order.
+    /// Indices into `pre_pos`.
     pub join_order: Vec<usize>,
 }
 
