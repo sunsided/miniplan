@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1](https://github.com/sunsided/miniplan/compare/v0.5.0...v0.5.1) - 2026-12-28
+
+### Changed
+
+- Point the homepage to planningandsearch.rs
+
+### Fixed
+
+- Fix the clippy lints of Rust 1.101
+- Fix the join-order doc on Schema
+
 ## [0.5.0](https://github.com/sunsided/miniplan/compare/v0.4.1...v0.5.0) - 2026-11-28
 
 ### Changed
