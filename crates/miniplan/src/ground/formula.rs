@@ -258,7 +258,7 @@ pub(crate) fn term_to_string(term: &Term, bindings: &[Binding]) -> String {
             bindings
                 .iter()
                 .find(|(name, _)| name == &var_name)
-                .map_or_else(|| var_name, |(_, val)| val.clone())
+                .map_or(var_name, |(_, val)| val.clone())
         }
         Term::Function(ft) => function_term_to_string(ft, bindings),
     }
