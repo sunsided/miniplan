@@ -3,7 +3,7 @@
 //! Grounding happens once per problem outside the measured loop, so the numbers cover search
 //! only, except for the scaled logistics group, which measures the whole pipeline (grounding
 //! or lifting plus search) through [`Solver::solve_pddl`] to show what lifting saves. The
-//! grounded baseline there uses the naive grounder, which enumerates every typed binding.
+//! grounded baseline there makes every operator whose static preconditions hold.
 //! Run with `task bench`.
 
 use std::fmt::Write as _;
