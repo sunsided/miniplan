@@ -30,7 +30,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
 - **Grounding** to a compact bitset-based internal representation
 - **Planners**:
   - `bfs` — blind breadth-first search (fewest steps; ignores action costs)
-  - `astar` — A* with pluggable heuristics (optimal with `lmcut`, `hmax` or `zero`; the default `hff` may miss the cheapest plan)
+  - `astar` — A* with pluggable heuristics (optimal with `scp`, `lmcut`, `hmax` or `zero`; the default `hff` may miss the cheapest plan)
   - `gbfs` — greedy best-first search (fast, non-optimal)
   - `bidij` — bidirectional Dijkstra (cost-aware, optimal)
   - `bibfs-uc` — bidirectional BFS (fewest steps; ignores action costs)
@@ -44,7 +44,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
   - `lifted-iw`, `lifted-siw` — iterated and serialized width (incomplete; exit code 4 when they give up)
   - `lifted-bfws` — best-first width search BFWS(f5)
 - **Bidirectional heuristic search**: `bidij`, `bibfs-uc`, `nbs` (NBS), `bae` (BAE*)
-- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind` (admissible only if every action costs at least 1), `zero`, for grounded and lifted planners; `lmcut` (landmark-cut, admissible), for `astar`, `gbfs`, `nbs` and `bae` only
+- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind` (admissible only if every action costs at least 1), `zero`, for grounded and lifted planners; `scp` (saturated cost partitioning over projections) and `lmcut` (landmark-cut), both admissible, for `astar`, `gbfs`, `nbs` and `bae` only
 - **Output formats**: plain, IPC, JSON
 - **Search limits**: time budget, node budget, memory limit
 - **Structured logging** via `tracing`
@@ -142,6 +142,7 @@ Available heuristics:
   hmax
   hff
   lmcut
+  scp
   zero
 ```
 
@@ -162,7 +163,7 @@ Available heuristics:
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
-| `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`, or `lmcut` for `astar`, `gbfs`, `nbs` and `bae`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
+| `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`, or `scp` and `lmcut` for `astar`, `gbfs`, `nbs` and `bae`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
 | `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`) |
 | `--max-nodes` | — | Maximum nodes to expand |
@@ -392,7 +393,7 @@ Taskfile.dist.yaml       Task definitions
 
 ## Roadmap
 
-- More optimal planning: cost partitioning and symbolic search
+- More optimal planning: symbolic search
 - More PDDL coverage: numeric fluents and durative actions
 
 ## MSRV

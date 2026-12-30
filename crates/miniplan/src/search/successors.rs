@@ -12,7 +12,7 @@ use crate::task::{Operator, State, Task};
 /// The index covers every fact that a precondition can name, even one outside
 /// [`Task::facts`]. A task built by hand can hold such an operator. It is then not
 /// applicable, as with [`State::applicable`], and does not cause a panic.
-pub(super) struct SuccessorIndex<'t> {
+pub(crate) struct SuccessorIndex<'t> {
     /// All operators of the task, in task order.
     operators: &'t [Operator],
     /// Per fact index, the indices of the operators filed under that fact.
@@ -24,7 +24,7 @@ pub(super) struct SuccessorIndex<'t> {
 impl<'t> SuccessorIndex<'t> {
     /// Files each operator of `task` under the positive precondition that the fewest
     /// operators share, which keeps the lists short.
-    pub(super) fn new(task: &'t Task) -> Self {
+    pub(crate) fn new(task: &'t Task) -> Self {
         let num_facts = task
             .operators
             .iter()
@@ -52,7 +52,7 @@ impl<'t> SuccessorIndex<'t> {
     }
 
     /// The operators applicable in `state`, in task order.
-    pub(super) fn applicable(&self, state: &State) -> impl Iterator<Item = &'t Operator> + use<'t> {
+    pub(crate) fn applicable(&self, state: &State) -> impl Iterator<Item = &'t Operator> + use<'t> {
         let filed = state
             .0
             .ones()

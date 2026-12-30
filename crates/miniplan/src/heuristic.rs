@@ -11,6 +11,7 @@
 //! - [`HMax`] — max heuristic (Bonet & Geffner, 2001).
 //! - [`HFF`] — FF heuristic (Hoffmann & Nebel, 2001).
 //! - [`HLmCut`] — landmark-cut heuristic (Helmert & Domshlak, 2009); admissible.
+//! - [`HScp`] — saturated cost partitioning over projections (Seipp et al., 2020); admissible.
 //! - [`HZero`] — always returns 0 (uninformed).
 //!
 //! # Examples
@@ -26,12 +27,14 @@ mod blind;
 mod goal_count;
 mod lm_cut;
 mod relaxed;
+mod scp;
 mod zero;
 
 pub use blind::BlindHeuristic;
 pub use goal_count::GoalCountHeuristic;
 pub use lm_cut::HLmCut;
 pub use relaxed::{HAdd, HFF, HMax};
+pub use scp::HScp;
 pub use zero::HZero;
 
 pub use crate::search::Heuristic;

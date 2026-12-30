@@ -670,6 +670,7 @@ fn default_heuristics() -> Vec<HeuristicEntry> {
         ("hadd", "Additive heuristic"),
         ("hmax", "Max heuristic"),
         ("lmcut", "Landmark-cut heuristic (admissible)"),
+        ("scp", "Cost partitioning over projections (admissible)"),
         ("goal-count", "Count of unsatisfied goals"),
         ("blind", "Blind heuristic (h=1)"),
     ]

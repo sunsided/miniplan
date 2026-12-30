@@ -13,7 +13,7 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::fmt::Write as _;
 
 use miniplan::ground::ground;
-use miniplan::heuristic::{HFF, HLmCut, HMax, HZero};
+use miniplan::heuristic::{HFF, HLmCut, HMax, HScp, HZero};
 use miniplan::pddl_io::load_combined_str;
 use miniplan::plan::Plan;
 use miniplan::search::{
@@ -363,6 +363,9 @@ fn cost_planners() -> Vec<(Box<dyn Planner>, bool)> {
         (Box::new(Astar::new(Box::new(HLmCut))), true),
         (Box::new(Nbs::new(Box::new(HLmCut))), true),
         (Box::new(Bae::new(Box::new(HLmCut))), true),
+        (Box::new(Astar::new(Box::new(HScp))), true),
+        (Box::new(Nbs::new(Box::new(HScp))), true),
+        (Box::new(Bae::new(Box::new(HScp))), true),
     ]
 }
 
