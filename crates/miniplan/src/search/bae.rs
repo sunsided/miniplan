@@ -40,7 +40,9 @@ use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
 use crate::search::outcome::{Budget, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
 use crate::search::successors::SuccessorIndex;
-use crate::search::{Heuristic, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{
+    Heuristic, Planner, PreparedHeuristic, SearchLimits, SearchOutcome, SearchStats,
+};
 use crate::task::{OpId, State, Task};
 
 /// Index of the heap ordered by `b = 2g + h - h_opposite` in a BAE* [`Frontier`]. Picks
@@ -127,8 +129,8 @@ struct Search<'a> {
     task: &'a Task,
     /// Finds the operators applicable in a forward state.
     successors: SuccessorIndex<'a>,
-    /// The forward heuristic.
-    heuristic: &'a dyn Heuristic,
+    /// The forward heuristic, prepared for [`Search::task`].
+    heuristic: PreparedHeuristic<'a>,
     /// Limits and clock of this run.
     budget: Budget<'a>,
     /// Counters reported with the outcome.
@@ -151,7 +153,7 @@ impl<'a> Search<'a> {
         let mut search = Self {
             task,
             successors: SuccessorIndex::new(task),
-            heuristic,
+            heuristic: heuristic.prepare(task),
             budget,
             stats: SearchStats::default(),
             fact_costs: rpg_fact_costs(task, &task.init),
@@ -161,7 +163,7 @@ impl<'a> Search<'a> {
             meets: MeetIndex::new(task.num_facts()),
         };
 
-        let init_h = heuristic.estimate(task, &task.init).0;
+        let init_h = (search.heuristic)(&task.init).0;
         let init_h_opposite = max_fact_cost(&task.init, &search.fact_costs);
         search.meets.label_forward(&task.init, 0.0);
         search
@@ -259,7 +261,7 @@ impl<'a> Search<'a> {
 
     /// Opens the successor `next` of `state` at cost `g`.
     fn open_forward(&mut self, next: State, g: f64, state: &State, op: OpId) {
-        let h = self.heuristic.estimate(self.task, &next).0;
+        let h = (self.heuristic)(&next).0;
         let h_opposite = max_fact_cost(&next, &self.fact_costs);
 
         self.stats.nodes_generated += 1;

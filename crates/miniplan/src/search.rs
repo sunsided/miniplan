@@ -203,7 +203,41 @@ pub trait Heuristic: Send + Sync {
     /// [`HValue::INFINITY`] means that the goal is unreachable from `state`: [`Astar`] and
     /// [`Gbfs`] drop such a state.
     fn estimate(&self, task: &Task, state: &State) -> HValue;
+
+    /// Prepare to estimate many states of `task`.
+    ///
+    /// The planners call this once per search and use the result for every state. Override
+    /// it if the heuristic can compute something from the task alone and reuse it. The
+    /// result must return the same values as [`Heuristic::estimate`], which the default
+    /// implementation calls.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use miniplan::ground::ground;
+    /// use miniplan::heuristic::HFF;
+    /// use miniplan::pddl_io::load_combined_str;
+    /// use miniplan::search::Heuristic;
+    ///
+    /// let (domain, problem) = load_combined_str(
+    ///     "(define (domain d) (:predicates (a) (b))
+    ///        (:action go :parameters () :precondition (a) :effect (b)))
+    ///      (define (problem p) (:domain d) (:init (a)) (:goal (b)))",
+    /// )?;
+    /// let task = ground(&domain, &problem)?;
+    ///
+    /// let estimate = HFF.prepare(&task);
+    /// assert_eq!(estimate(&task.init), HFF.estimate(&task, &task.init));
+    /// # Ok::<(), miniplan::error::MiniplanError>(())
+    /// ```
+    fn prepare<'a>(&'a self, task: &'a Task) -> PreparedHeuristic<'a> {
+        Box::new(move |state| self.estimate(task, state))
+    }
 }
+
+/// A heuristic bound to one task, from [`Heuristic::prepare`]: estimates the cost from a state
+/// to the goal of that task.
+pub type PreparedHeuristic<'a> = Box<dyn Fn(&State) -> HValue + 'a>;
 
 /// A search algorithm that can solve a planning task.
 pub trait Planner: Send {

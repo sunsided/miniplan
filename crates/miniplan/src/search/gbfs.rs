@@ -7,10 +7,10 @@ use std::collections::BinaryHeap;
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::search::Heuristic;
 use crate::search::outcome::{Budget, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{Heuristic, PreparedHeuristic};
 use crate::task::{State, Task};
 
 /// An open GBFS node. Ordered by [`GbfsNode::h_score`] only, smallest first.
@@ -75,10 +75,9 @@ impl Gbfs {
     }
 
     /// The successors of `node` that are not closed yet, recording their links in `trail`.
-    /// `index` is built from `task`. States the heuristic calls dead ends are dropped.
+    /// `estimate` and `index` belong to the task. States the heuristic calls dead ends are dropped.
     fn successors(
-        &self,
-        task: &Task,
+        estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &GbfsNode,
         closed: &FxHashSet<State>,
@@ -91,7 +90,7 @@ impl Gbfs {
                 continue;
             }
 
-            let h = self.heuristic.estimate(task, &next);
+            let h = estimate(&next);
             if h == HValue::INFINITY {
                 continue;
             }
@@ -124,12 +123,13 @@ impl Planner for Gbfs {
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
         let index = SuccessorIndex::new(task);
+        let estimate = self.heuristic.prepare(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut closed = FxHashSet::default();
         let mut trail = Trail::default();
 
-        let init_h = self.heuristic.estimate(task, &task.init);
+        let init_h = estimate(&task.init);
         if init_h == HValue::INFINITY {
             return Ok(budget.unsolvable(stats));
         }
@@ -154,7 +154,7 @@ impl Planner for Gbfs {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &index, &node, &closed, &mut trail) {
+            for successor in Self::successors(&estimate, &index, &node, &closed, &mut trail) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

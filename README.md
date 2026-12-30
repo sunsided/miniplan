@@ -316,7 +316,7 @@ the library.
 
 ### Lifted planning
 
-Four larger problems show where skipping grounding pays off. The grounder makes one
+Four larger problems compare the two approaches. The grounder makes one
 operator for every typed binding of an action whose static preconditions hold, so their size
 grows with the number of objects:
 
@@ -335,11 +335,13 @@ grounding or lifting (plan length in brackets):
 
 | Problem | `gbfs -H hadd` | `lifted-gbfs -H hadd` | `lifted-siw` | `lifted-bfws` |
 |---------|----------------|-----------------------|--------------|---------------|
-| `warehouse.pddl` | 0.3 s (52) | 6.6 s (115) | 0.4 s (48) | 0.2 s (51) |
-| `warehouse-large.pddl` | limit | limit | 4.7 s (99) | 3.1 s (122) |
-| `logistics-large.pddl` | 4.4 s (30) | 40 s (30) | 42 s (35) | 4.0 s (54) |
+| `warehouse.pddl` | 0.05 s (52) | 6.6 s (115) | 0.4 s (48) | 0.2 s (51) |
+| `warehouse-large.pddl` | 2.8 s (155) | limit | 4.7 s (99) | 3.1 s (122) |
+| `logistics-large.pddl` | 0.6 s (30) | 40 s (30) | 42 s (35) | 4.0 s (54) |
 
-On the small bundled problems grounding is instant and the grounded planners are faster.
+Grounding takes less than 0.1 s on all of these, so the grounded search is the fastest here.
+`lifted-siw` and `lifted-bfws` find shorter plans on `warehouse-large.pddl`. Lifted planning
+is for tasks with too many objects to ground.
 `task example:lifted`, `task example:compare:lifted` and `task example:lifted:large` run
 these.
 

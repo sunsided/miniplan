@@ -6,10 +6,10 @@ use std::collections::BinaryHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
-use crate::search::Heuristic;
 use crate::search::outcome::{Budget, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{Heuristic, PreparedHeuristic};
 use crate::task::{State, Task};
 
 /// An open A* node. Ordered by [`AstarNode::f_score`] only, smallest first.
@@ -78,11 +78,10 @@ impl Astar {
     }
 
     /// The successors of `node` that are neither closed nor reached more cheaply before,
-    /// recording their new `g` in `g_scores` and their links in `trail`. `index` is built from
-    /// `task`. States the heuristic calls dead ends are dropped.
+    /// recording their new `g` in `g_scores` and their links in `trail`. `estimate`
+    /// and `index` belong to the task. States the heuristic calls dead ends are dropped.
     fn successors(
-        &self,
-        task: &Task,
+        estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &AstarNode,
         closed: &FxHashSet<State>,
@@ -105,7 +104,7 @@ impl Astar {
             }
 
             g_scores.insert(next.clone(), new_g);
-            let h = self.heuristic.estimate(task, &next);
+            let h = estimate(&next);
             if h == HValue::INFINITY {
                 continue;
             }
@@ -139,13 +138,14 @@ impl Planner for Astar {
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
         let index = SuccessorIndex::new(task);
+        let estimate = self.heuristic.prepare(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut g_scores = FxHashMap::default();
         let mut closed = FxHashSet::default();
         let mut trail = Trail::default();
 
-        let init_h = self.heuristic.estimate(task, &task.init);
+        let init_h = estimate(&task.init);
         if init_h == HValue::INFINITY {
             return Ok(budget.unsolvable(stats));
         }
@@ -173,7 +173,7 @@ impl Planner for Astar {
             }
 
             for successor in
-                self.successors(task, &index, &node, &closed, &mut g_scores, &mut trail)
+                Self::successors(&estimate, &index, &node, &closed, &mut g_scores, &mut trail)
             {
                 stats.nodes_generated += 1;
                 open.push(successor);
