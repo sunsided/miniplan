@@ -7,10 +7,10 @@ use std::collections::BinaryHeap;
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{Heuristic, PreparedHeuristic};
 use crate::task::{OpId, State, Task};
 
 /// An open GBFS node. Ordered by [`GbfsNode::h_score`] only, smallest first.
@@ -76,10 +76,9 @@ impl Gbfs {
         Gbfs { heuristic }
     }
 
-    /// The successors of `node` that are not closed yet. `index` is built from `task`.
+    /// The successors of `node` that are not closed yet. `estimate` and `index` belong to the task.
     fn successors(
-        &self,
-        task: &Task,
+        estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &GbfsNode,
         closed: &FxHashSet<State>,
@@ -91,7 +90,7 @@ impl Gbfs {
                 continue;
             }
 
-            let h = self.heuristic.estimate(task, &next);
+            let h = estimate(&next);
             let mut path = node.path.clone();
             path.push(op.id);
             successors.push(GbfsNode {
@@ -123,12 +122,13 @@ impl Planner for Gbfs {
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
         let index = SuccessorIndex::new(task);
+        let estimate = self.heuristic.prepare(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut closed = FxHashSet::default();
 
         open.push(GbfsNode {
-            h_score: self.heuristic.estimate(task, &task.init),
+            h_score: estimate(&task.init),
             state: task.init.clone(),
             path: Vec::new(),
             g_score: 0.0,
@@ -148,7 +148,7 @@ impl Planner for Gbfs {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &index, &node, &closed) {
+            for successor in Self::successors(&estimate, &index, &node, &closed) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

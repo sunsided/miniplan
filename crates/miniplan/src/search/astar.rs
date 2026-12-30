@@ -6,10 +6,10 @@ use std::collections::BinaryHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
-use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{Heuristic, PreparedHeuristic};
 use crate::task::{OpId, State, Task};
 
 /// An open A* node. Ordered by [`AstarNode::f_score`] only, smallest first.
@@ -78,10 +78,9 @@ impl Astar {
     }
 
     /// The successors of `node` that are neither closed nor reached more cheaply before,
-    /// recording their new `g` in `g_scores`. `index` is built from `task`.
+    /// recording their new `g` in `g_scores`. `estimate` and `index` belong to the task.
     fn successors(
-        &self,
-        task: &Task,
+        estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &AstarNode,
         closed: &FxHashSet<State>,
@@ -103,7 +102,7 @@ impl Astar {
             }
 
             g_scores.insert(next.clone(), new_g);
-            let h = self.heuristic.estimate(task, &next);
+            let h = estimate(&next);
             let mut path = node.path.clone();
             path.push(op.id);
             successors.push(AstarNode {
@@ -135,13 +134,14 @@ impl Planner for Astar {
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
         let index = SuccessorIndex::new(task);
+        let estimate = self.heuristic.prepare(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut g_scores = FxHashMap::default();
         let mut closed = FxHashSet::default();
 
         open.push(AstarNode {
-            f_score: self.heuristic.estimate(task, &task.init),
+            f_score: estimate(&task.init),
             g_score: 0.0,
             state: task.init.clone(),
             path: Vec::new(),
@@ -162,7 +162,7 @@ impl Planner for Astar {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &index, &node, &closed, &mut g_scores) {
+            for successor in Self::successors(&estimate, &index, &node, &closed, &mut g_scores) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

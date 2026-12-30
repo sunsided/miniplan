@@ -34,7 +34,9 @@ use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
 use crate::search::outcome::{Budget, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
 use crate::search::successors::SuccessorIndex;
-use crate::search::{Heuristic, Planner, SearchLimits, SearchOutcome, SearchStats};
+use crate::search::{
+    Heuristic, Planner, PreparedHeuristic, SearchLimits, SearchOutcome, SearchStats,
+};
 use crate::task::{OpId, State, Task};
 
 /// Index of the heap ordered by `f = g + h` in an NBS [`Frontier`]. Picks expansions.
@@ -116,8 +118,8 @@ struct Search<'a> {
     task: &'a Task,
     /// Finds the operators applicable in a forward state.
     successors: SuccessorIndex<'a>,
-    /// The forward heuristic.
-    heuristic: &'a dyn Heuristic,
+    /// The forward heuristic, prepared for [`Search::task`].
+    heuristic: PreparedHeuristic<'a>,
     /// Limits and clock of this run.
     budget: Budget<'a>,
     /// Counters reported with the outcome.
@@ -141,7 +143,7 @@ impl<'a> Search<'a> {
         let mut search = Self {
             task,
             successors: SuccessorIndex::new(task),
-            heuristic,
+            heuristic: heuristic.prepare(task),
             budget,
             stats: SearchStats::default(),
             fact_costs: rpg_fact_costs(task, &task.init),
@@ -150,7 +152,7 @@ impl<'a> Search<'a> {
             meets: MeetIndex::new(task.num_facts()),
         };
 
-        let init_h = heuristic.estimate(task, &task.init).0;
+        let init_h = (search.heuristic)(&task.init).0;
         search.meets.label_forward(&task.init, 0.0);
         search
             .forward
@@ -231,12 +233,11 @@ impl<'a> Search<'a> {
         self.stats.nodes_expanded += 1;
         self.meets.expand_forward(&state, g);
 
-        let task = self.task;
         for op in self.successors.applicable(&state) {
             let next = state.apply(op);
             let new_g = g + f64::from(op.cost);
             if self.forward.improves(&next, new_g) {
-                let h = self.heuristic.estimate(task, &next).0;
+                let h = (self.heuristic)(&next).0;
                 self.stats.nodes_generated += 1;
                 self.meets.label_forward(&next, new_g);
                 self.forward

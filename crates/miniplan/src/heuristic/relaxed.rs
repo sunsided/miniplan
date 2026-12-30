@@ -6,11 +6,16 @@
 //! `f64::INFINITY` when unreachable) and remembers the operator that achieved
 //! it most cheaply. h^add and h^FF combine precondition costs by sum, h^max by
 //! maximum.
+//!
+//! The planners call [`Heuristic::prepare`], which indexes the operators once per search. A
+//! direct call of [`Heuristic::estimate`] builds that index each time.
+
+mod exploration;
 
 use fixedbitset::FixedBitSet;
 
-use crate::search::HValue;
-use crate::search::Heuristic;
+use crate::heuristic::relaxed::exploration::{Aggregate, RelaxedTask, RpgResult};
+use crate::search::{HValue, Heuristic, PreparedHeuristic};
 use crate::task::{FactId, Operator, State, Task};
 
 /// The h^add heuristic (Bonet & Geffner, 2001).
@@ -67,13 +72,13 @@ impl Heuristic for HAdd {
     }
 
     fn estimate(&self, task: &Task, state: &State) -> HValue {
-        let rpg = build_rpg(task, state, Aggregate::Sum);
-        let mut cost = 0.0;
-        for bit in task.goal_pos.0.ones() {
-            cost += rpg.fact_cost[bit];
-        }
+        estimate_add(&RelaxedTask::new(task), state)
+    }
 
-        HValue(cost)
+    fn prepare<'a>(&'a self, task: &'a Task) -> PreparedHeuristic<'a> {
+        let relaxed = RelaxedTask::new(task);
+
+        Box::new(move |state| estimate_add(&relaxed, state))
     }
 }
 
@@ -83,13 +88,13 @@ impl Heuristic for HMax {
     }
 
     fn estimate(&self, task: &Task, state: &State) -> HValue {
-        let rpg = build_rpg(task, state, Aggregate::Max);
-        let mut max_cost: f64 = 0.0;
-        for bit in task.goal_pos.0.ones() {
-            max_cost = max_cost.max(rpg.fact_cost[bit]);
-        }
+        estimate_max(&RelaxedTask::new(task), state)
+    }
 
-        HValue(max_cost)
+    fn prepare<'a>(&'a self, task: &'a Task) -> PreparedHeuristic<'a> {
+        let relaxed = RelaxedTask::new(task);
+
+        Box::new(move |state| estimate_max(&relaxed, state))
     }
 }
 
@@ -99,222 +104,42 @@ impl Heuristic for HFF {
     }
 
     fn estimate(&self, task: &Task, state: &State) -> HValue {
-        let rpg = build_rpg(task, state, Aggregate::Sum);
-        if task
-            .goal_pos
-            .0
-            .ones()
-            .any(|b| rpg.fact_cost[b].is_infinite())
-        {
-            return HValue::INFINITY;
-        }
+        estimate_ff(&RelaxedTask::new(task), state)
+    }
 
-        HValue(extract_relaxed_plan_cost(task, &rpg))
+    fn prepare<'a>(&'a self, task: &'a Task) -> PreparedHeuristic<'a> {
+        let relaxed = RelaxedTask::new(task);
+
+        Box::new(move |state| estimate_ff(&relaxed, state))
     }
 }
 
-/// Outcome of the forward relaxed exploration from one state.
-struct RpgResult {
-    /// Relaxed cost per fact index: `0.0` for facts of the start state,
-    /// `f64::INFINITY` for facts the relaxation cannot reach.
-    fact_cost: Vec<f64>,
-    /// What set each fact's current cost; `None` for start facts and
-    /// unreachable facts.
-    achiever: Vec<Option<Achiever>>,
+/// The h^add estimate for `state`: the summed relaxed costs of the positive goal facts.
+fn estimate_add(relaxed: &RelaxedTask<'_>, state: &State) -> HValue {
+    let rpg = relaxed.explore(state, Aggregate::Sum);
+    let goal = relaxed.task.goal_pos.0.ones();
+
+    HValue(goal.map(|fact| rpg.fact_cost[fact]).sum())
 }
 
-/// The effect that reaches a fact most cheaply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Achiever {
-    /// Index into `task.operators`.
-    op: usize,
-    /// Index into the operator's conditional effects. `None` if the operator
-    /// adds the fact unconditionally.
-    conditional: Option<usize>,
+/// The h^max estimate for `state`: the largest relaxed cost of a positive goal fact.
+fn estimate_max(relaxed: &RelaxedTask<'_>, state: &State) -> HValue {
+    let rpg = relaxed.explore(state, Aggregate::Max);
+    let goal = relaxed.task.goal_pos.0.ones();
+
+    HValue(goal.map(|fact| rpg.fact_cost[fact]).fold(0.0, f64::max))
 }
 
-/// How the relaxed exploration combines the costs of an operator's preconditions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Aggregate {
-    /// Sum of the precondition costs (h^add, h^FF).
-    Sum,
-    /// Largest precondition cost (h^max). Gives admissible, consistent per-fact costs.
-    Max,
-}
-
-/// Outcome of one sweep over all operators.
-#[derive(Debug, Default)]
-struct Sweep {
-    /// Whether some fact got a lower cost, including being reached for the first time.
-    lowered: bool,
-    /// Whether at least one operator was applicable in the relaxed state.
-    any_applicable: bool,
-}
-
-/// Mutable state of the forward relaxed exploration.
-///
-/// An operator costs its own cost plus the [`Aggregate`] of its positive
-/// preconditions' costs. Negative preconditions are ignored, as the delete
-/// relaxation intends: a relaxed state never loses a fact, so it cannot tell
-/// whether a fact could have been deleted again.
-struct RpgBuilder<'a> {
-    /// The task whose operators are relaxed.
-    task: &'a Task,
-    /// How precondition costs are combined.
-    aggregate: Aggregate,
-    /// Current relaxed cost per fact index; see [`RpgResult::fact_cost`].
-    fact_cost: Vec<f64>,
-    /// Current cheapest achiever per fact index; see [`RpgResult::achiever`].
-    achiever: Vec<Option<Achiever>>,
-    /// Facts reached so far; only grows.
-    reached: FixedBitSet,
-}
-
-impl<'a> RpgBuilder<'a> {
-    /// Starts the exploration with every fact of `state` reached at cost 0.
-    fn new(task: &'a Task, state: &State, aggregate: Aggregate) -> Self {
-        let num_facts = task.num_facts();
-        let mut builder = Self {
-            task,
-            aggregate,
-            fact_cost: vec![f64::INFINITY; num_facts],
-            achiever: vec![None; num_facts],
-            reached: FixedBitSet::with_capacity(num_facts),
-        };
-
-        for bit in state.0.ones() {
-            builder.fact_cost[bit] = 0.0;
-            builder.reached.set(bit, true);
-        }
-
-        builder
+/// The h^FF estimate for `state`: the cost of a relaxed plan, or infinity if a positive goal
+/// fact is relaxed-unreachable.
+fn estimate_ff(relaxed: &RelaxedTask<'_>, state: &State) -> HValue {
+    let rpg = relaxed.explore(state, Aggregate::Sum);
+    let mut goal = relaxed.task.goal_pos.0.ones();
+    if goal.any(|fact| rpg.fact_cost[fact].is_infinite()) {
+        return HValue::INFINITY;
     }
 
-    /// Applies every relaxed-applicable operator once, in operator order.
-    ///
-    /// Facts reached earlier in the same sweep already count for later
-    /// operators.
-    fn sweep(&mut self) -> Sweep {
-        let task = self.task;
-        let mut sweep = Sweep::default();
-
-        for (op_idx, op) in task.operators.iter().enumerate() {
-            if self.holds(&op.pre_pos) {
-                sweep.any_applicable = true;
-                sweep.lowered |= self.relax_operator(op_idx, op);
-            }
-        }
-
-        sweep
-    }
-
-    /// Lowers the costs of the facts `op` adds, including the adds of its
-    /// conditional effects whose condition holds in the relaxed state.
-    ///
-    /// Returns whether some fact got a lower cost.
-    fn relax_operator(&mut self, op_idx: usize, op: &Operator) -> bool {
-        let pre_cost = self.combined_cost(&op.pre_pos);
-        let cost = f64::from(op.cost) + pre_cost;
-        let unconditional = Achiever {
-            op: op_idx,
-            conditional: None,
-        };
-        let mut lowered = self.lower_costs(&op.add, cost, unconditional);
-
-        for (cond_idx, cond) in op.conditional.iter().enumerate() {
-            if self.holds(&cond.cond_pos) {
-                let cond_cost = f64::from(op.cost)
-                    + match self.aggregate {
-                        Aggregate::Sum => pre_cost + self.combined_cost(&cond.cond_pos),
-                        Aggregate::Max => pre_cost.max(self.combined_cost(&cond.cond_pos)),
-                    };
-                let achiever = Achiever {
-                    op: op_idx,
-                    conditional: Some(cond_idx),
-                };
-                lowered |= self.lower_costs(&cond.add, cond_cost, achiever);
-            }
-        }
-
-        lowered
-    }
-
-    /// Whether every fact of `pos` is reached.
-    fn holds(&self, pos: &State) -> bool {
-        pos.0.ones().all(|b| self.reached.contains(b))
-    }
-
-    /// The current relaxed costs of the facts in `facts`, combined by [`Self::aggregate`].
-    fn combined_cost(&self, facts: &State) -> f64 {
-        let costs = facts.0.ones().map(|b| self.fact_cost[b]);
-        match self.aggregate {
-            Aggregate::Sum => costs.sum::<f64>(),
-            Aggregate::Max => costs.fold(0.0, f64::max),
-        }
-    }
-
-    /// Records `cost` and `achiever` for every fact of `add` that is currently
-    /// more expensive, marking it reached.
-    ///
-    /// Returns whether some fact got a lower cost.
-    fn lower_costs(&mut self, add: &State, cost: f64, achiever: Achiever) -> bool {
-        let mut lowered = false;
-        for bit in add.0.ones() {
-            if cost < self.fact_cost[bit] {
-                self.fact_cost[bit] = cost;
-                self.achiever[bit] = Some(achiever);
-                self.reached.set(bit, true);
-                lowered = true;
-            }
-        }
-
-        lowered
-    }
-
-    /// Ends the exploration and hands out the costs and achievers.
-    fn finish(self) -> RpgResult {
-        RpgResult {
-            fact_cost: self.fact_cost,
-            achiever: self.achiever,
-        }
-    }
-}
-
-/// Runs the forward relaxed exploration from `state`.
-///
-/// Sweeps repeat until a sweep lowers no cost, so the costs are the fixpoint
-/// of the [`Aggregate`] rule.
-///
-/// With non-negative operator costs every fact's fixpoint cost has a
-/// derivation in which each fact's cheapest achiever depends only on facts
-/// derived before it, so its depth is at most the number of facts. A sweep
-/// applies every operator, so after `k` sweeps every fact of depth `k` or
-/// less has its final cost, however many times costs dropped on the way.
-/// The fixpoint is therefore reached within `num_facts` sweeps and confirmed
-/// by one more. The cap of twice that many sweeps is only a safety net; it is
-/// asserted never to cut the fixpoint short in debug builds.
-fn build_rpg(task: &Task, state: &State, aggregate: Aggregate) -> RpgResult {
-    let max_levels = task.num_facts() * 2;
-    let mut builder = RpgBuilder::new(task, state, aggregate);
-    let mut num_levels = 0usize;
-
-    loop {
-        let sweep = builder.sweep();
-        if sweep.lowered || sweep.any_applicable {
-            num_levels += 1;
-        }
-
-        if !sweep.lowered {
-            break;
-        }
-
-        if num_levels > max_levels {
-            debug_assert!(false, "relaxed exploration exceeded {max_levels} sweeps");
-            break;
-        }
-    }
-
-    builder.finish()
+    HValue(extract_relaxed_plan_cost(relaxed.task, &rpg))
 }
 
 /// Forward h^add costs of all facts from `state`, indexed by fact id.
@@ -324,7 +149,9 @@ fn build_rpg(task: &Task, state: &State, aggregate: Aggregate) -> RpgResult {
 /// informative h^add estimate, which [`Pop`](crate::search::Pop) uses to rank
 /// partial plans by their open conditions.
 pub(crate) fn rpg_add_fact_costs(task: &Task, state: &State) -> Vec<f64> {
-    build_rpg(task, state, Aggregate::Sum).fact_cost
+    RelaxedTask::new(task)
+        .explore(state, Aggregate::Sum)
+        .fact_cost
 }
 
 /// Forward h^max costs of all facts from `state`, indexed by fact id.
@@ -334,7 +161,9 @@ pub(crate) fn rpg_add_fact_costs(task: &Task, state: &State) -> Vec<f64> {
 /// consistent estimate of the cost from `state` to a state containing them,
 /// which the bidirectional planners use as their backward heuristic.
 pub(crate) fn rpg_fact_costs(task: &Task, state: &State) -> Vec<f64> {
-    build_rpg(task, state, Aggregate::Max).fact_cost
+    RelaxedTask::new(task)
+        .explore(state, Aggregate::Max)
+        .fact_cost
 }
 
 /// Cost of a relaxed plan for the positive goal, extracted backwards from the
@@ -342,7 +171,7 @@ pub(crate) fn rpg_fact_costs(task: &Task, state: &State) -> Vec<f64> {
 ///
 /// Each achiever operator is counted once, however many facts it supports. A
 /// fact that a conditional effect adds also needs that effect's condition.
-/// Unreachable goal facts are skipped; [`HFF::estimate`] rules them out first.
+/// Unreachable goal facts are skipped; [`estimate_ff`] rules them out first.
 fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
     let mut marked_ops = std::collections::HashSet::new();
     let mut total_cost = 0.0;
@@ -607,9 +436,8 @@ mod tests {
         assert_eq!(estimate(&[1, 2]), HValue(6.0));
     }
 
-    /// Operators listed against the chain order need one sweep per chain link,
-    /// and an expensive shortcut found first is lowered again in the last
-    /// sweep; the exploration still ends at the exact h^max fixpoint.
+    /// An expensive shortcut reaches f9 first, and the chain lowers its cost
+    /// later. The exploration still ends at the exact h^max costs.
     #[test]
     fn rpg_reaches_fixpoint_on_reversed_chain() {
         // Chain f0 -> f1 -> ... -> f9 at cost 1 per link, listed last link first,
