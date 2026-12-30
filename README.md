@@ -246,7 +246,8 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 | Negative preconditions | Supported |
 | Conditional effects | Supported |
 | Disjunctive preconditions | Supported (via DNF grounding) |
-| Quantified preconditions | Partial |
+| `imply` and negated formulas | Supported; without quantifiers in the lifted planners |
+| Quantified preconditions | Supported by the grounded planners |
 | Derived predicates (static bodies) | Supported |
 | Numeric fluents | Not yet |
 | Durative actions | Rejected, not yet supported |

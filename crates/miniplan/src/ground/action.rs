@@ -18,6 +18,7 @@ use crate::ground::effect::extract_effects;
 use crate::ground::formula::{
     Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
 };
+use crate::ground::statics::Statics;
 use crate::ground::types::{
     Binding, extract_objects, extract_types, objects_of_type, typed_params, visit_bindings,
 };
@@ -38,11 +39,11 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 ///   references itself, references another derived predicate, references a
 ///   fluent predicate, or uses a numeric comparison in its body;
 /// - the goal is unsatisfiable (its disjunctive normal form is empty);
-/// - the goal or an action precondition or `when` condition uses a negated
-///   non-atomic formula, `imply`, or a numeric comparison;
+/// - the goal or an action precondition or `when` condition uses a
+///   numeric comparison;
 /// - an atom uses an undeclared predicate, a wrong arity, an unbound variable
 ///   or an unknown object;
-/// - an action cost is not a whole number, or a cost fluent has no value.
+/// - an action cost is not a whole number, or a cost function has no value at all.
 ///
 /// Returns [`MiniplanError::Unsupported`] when the domain has a
 /// `:durative-action` or a PDDL+ `:process` or `:event`, there are
@@ -89,6 +90,7 @@ pub(crate) fn ground_until(
         fluent: derived::extract_fluent_names(domain),
         init: &init_facts,
     };
+    let vocab = vocab.with_statics(&statics);
 
     let (goal_pos, goal_neg) = table.literal_states(&goal_literals(problem, &vocab)?);
     let values = numeric_values(problem);
@@ -305,30 +307,6 @@ pub(crate) fn precondition_to_goal(pgd: &PreconditionGoalDescription) -> Option<
     }
 }
 
-/// The static facts of a task: those of predicates no action changes.
-struct Statics<'a> {
-    /// Predicates some action adds or deletes.
-    fluent: FxHashSet<String>,
-    /// The initial facts, derived facts included.
-    init: &'a FxHashSet<Fact>,
-}
-
-impl Statics<'_> {
-    /// Whether `literals` can ever hold: no static positive atom is false in the
-    /// initial state.
-    ///
-    /// Negative atoms are not checked, so the relaxed heuristics, which ignore
-    /// negative conditions, see the same operators as the lifted planners do.
-    fn admits(&self, literals: &LiteralSet) -> bool {
-        literals.pos.iter().all(|atom| self.can_hold(atom.clone()))
-    }
-
-    /// Whether `atom` can ever hold: its predicate is fluent, or it is an initial fact.
-    fn can_hold(&self, (predicate, args): Atom) -> bool {
-        self.fluent.contains(&predicate) || self.init.contains(&Fact { predicate, args })
-    }
-}
-
 /// The static atoms an action requires, by the parameter that completes them.
 ///
 /// They reject a partial parameter binding as soon as it breaks one of them, so the
@@ -476,7 +454,9 @@ fn ground_action(
             return Ok(());
         }
 
-        let cost = cost.ground(bindings, values, &action_name)?;
+        let Some(cost) = cost.ground(bindings, values, &action_name)? else {
+            return Ok(());
+        };
         let (add, del, conditional) =
             extract_effects(action.effect().as_ref(), bindings, vocab, table)?;
         for literals in &dnf {
@@ -590,6 +570,7 @@ mod tests {
             fluent: derived::extract_fluent_names(domain),
             init: &init,
         };
+        let vocab = vocab.with_statics(&statics);
         let Some(StructureDef::Action(action)) = domain.structure().iter().next() else {
             panic!("the domain has one action");
         };
