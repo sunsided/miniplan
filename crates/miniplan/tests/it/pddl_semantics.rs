@@ -245,6 +245,40 @@ const CASES: &[Case] = &[
         grounded: Expected::Error("alternatives"),
         lifted: Expected::Error("quantified precondition"),
     },
+    Case {
+        name: "cost read from a fluent that another action changes",
+        pddl: "(define (domain d) (:requirements :strips :action-costs :numeric-fluents)
+                 (:predicates (mid) (done)) (:functions (total-cost) (fuel))
+                 (:action burn :parameters () :precondition ()
+                   :effect (and (mid) (increase (fuel) 9)))
+                 (:action go :parameters () :precondition (mid)
+                   :effect (and (done) (increase (total-cost) (fuel)))))
+               (define (problem p) (:domain d) (:init (= (fuel) 1) (= (total-cost) 0))
+                 (:goal (done)) (:metric minimize (total-cost)))",
+        grounded: Expected::Error("action cost from `fuel`, which action `burn` changes"),
+        lifted: Expected::Error("action cost from `fuel`, which action `burn` changes"),
+    },
+    Case {
+        name: "total-cost assigned inside a conditional effect",
+        pddl: "(define (domain d) (:requirements :adl :action-costs :numeric-fluents)
+                 (:predicates (done)) (:functions (total-cost))
+                 (:action go :parameters () :precondition ()
+                   :effect (and (done) (when (not (done)) (assign (total-cost) 7)))))
+               (define (problem p) (:domain d) (:init (= (total-cost) 0)) (:goal (done))
+                 (:metric minimize (total-cost)))",
+        grounded: Expected::Error("change of `total-cost` other than `increase`"),
+        lifted: Expected::Error("change of `total-cost` other than `increase`"),
+    },
+    Case {
+        name: "change of a numeric fluent nothing reads",
+        pddl: "(define (domain d) (:requirements :strips :numeric-fluents)
+                 (:predicates (done)) (:functions (fuel))
+                 (:action go :parameters () :precondition ()
+                   :effect (and (done) (decrease (fuel) 1))))
+               (define (problem p) (:domain d) (:init (= (fuel) 1)) (:goal (done)))",
+        grounded: Expected::Plan(&["go"]),
+        lifted: Expected::Plan(&["go"]),
+    },
 ];
 
 /// Solves `pddl` with `kind` and returns the outcome or the error.

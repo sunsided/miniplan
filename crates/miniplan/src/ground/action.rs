@@ -9,7 +9,9 @@ use pddl::{AtomicFormula, InitElement, Literal, PreconditionGoalDescription, Ter
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::ground::cost::{ActionCost, NumericValues, check_metric, default_cost, numeric_values};
+use crate::ground::cost::{
+    ActionCost, NumericValues, check_metric, default_cost, numeric_values, reject_changing_costs,
+};
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
@@ -161,11 +163,14 @@ pub(crate) fn declared_predicates(domain: &Domain) -> impl Iterator<Item = (Stri
 }
 
 /// Fails on the first construct that a classical task cannot express: a
-/// durative action, a PDDL+ process or event, `:constraints` or a timed
-/// initial literal.
+/// durative action, a PDDL+ process or event, `:constraints`, a timed
+/// initial literal or an action cost that changes along the plan.
 ///
 /// Skipping one would report a solvable problem as unsolvable, or return a plan
 /// that breaks the problem's own rules.
+///
+/// The other unsupported constructs, such as numeric conditions and object
+/// fluents, are rejected where the grounder or the lifter reads them.
 ///
 /// # Errors
 ///
@@ -193,7 +198,7 @@ pub(crate) fn reject_unsupported(domain: &Domain, problem: &Problem) -> Result<(
         return Err(MiniplanError::Unsupported("timed initial literal".into()));
     }
 
-    Ok(())
+    reject_changing_costs(domain)
 }
 
 /// The initial facts: the problem's `:init` atoms followed by the facts the
