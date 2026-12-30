@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use planning_heuristics::LmCut;
 
-use crate::finite_domain::{TRUE, encode, encode_state};
+use crate::finite_domain::{Encoding, NONE, negated_facts};
 use crate::search::{HValue, Heuristic, PreparedHeuristic};
 use crate::task::{State, Task};
 
@@ -38,12 +38,13 @@ impl Heuristic for HLmCut {
     }
 
     fn prepare<'a>(&'a self, task: &'a Task) -> PreparedHeuristic<'a> {
-        let lm_cut = RefCell::new(LmCut::new(&relaxed_encoding(task)));
+        let encoding = relaxed_encoding(task);
+        let lm_cut = RefCell::new(LmCut::new(&encoding.task));
 
         Box::new(move |state| {
             lm_cut
                 .borrow_mut()
-                .value(&encode_state(state))
+                .value(&encoding.state(state))
                 .map_or(HValue::INFINITY, |cost| {
                     #[expect(
                         clippy::cast_precision_loss,
@@ -59,20 +60,13 @@ impl Heuristic for HLmCut {
 ///
 /// The relaxation never undoes a fact, so such a delete cannot help. Dropping it halves the
 /// work on tasks without negative conditions.
-fn relaxed_encoding(task: &Task) -> sas_plus::Task {
-    let mut forbidden = task.goal_neg.0.clone();
-    for op in &task.operators {
-        forbidden.union_with(&op.pre_neg.0);
-        for cond in &op.conditional {
-            forbidden.union_with(&cond.cond_neg.0);
-        }
-    }
-
-    let mut encoded = encode(task);
-    for op in &mut encoded.operators {
+fn relaxed_encoding(task: &Task) -> Encoding {
+    let negated = negated_facts(task);
+    let mut encoding = Encoding::two_valued(task);
+    for op in &mut encoding.task.operators {
         op.eff
-            .retain(|effect| effect.fact.value == TRUE || forbidden.contains(effect.fact.var));
+            .retain(|effect| effect.fact.value != NONE || negated.0.contains(effect.fact.var));
     }
 
-    encoded
+    encoding
 }

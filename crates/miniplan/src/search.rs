@@ -43,7 +43,7 @@ mod open_list;
 mod outcome;
 mod pop;
 mod regression;
-mod successors;
+pub(crate) mod successors;
 #[cfg(test)]
 mod test_support;
 
@@ -51,7 +51,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::error::MiniplanError;
-use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HLmCut, HMax, HZero};
+use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HLmCut, HMax, HScp, HZero};
 use crate::lifted::LiftedTask;
 use crate::plan::Plan;
 use crate::task::{State, Task};
@@ -501,13 +501,14 @@ type MakeHeuristic = fn() -> Box<dyn Heuristic>;
 ///
 /// [`Registry::heuristics`] lists exactly these, and the built-in heuristic planners accept
 /// exactly these names (see [`heuristic_option`]).
-const BUILTIN_HEURISTICS: [(&str, MakeHeuristic); 7] = [
+const BUILTIN_HEURISTICS: [(&str, MakeHeuristic); 8] = [
     ("blind", || Box::new(BlindHeuristic)),
     ("goal-count", || Box::new(GoalCountHeuristic)),
     ("hadd", || Box::new(HAdd)),
     ("hmax", || Box::new(HMax)),
     ("hff", || Box::new(HFF)),
     ("lmcut", || Box::new(HLmCut)),
+    ("scp", || Box::new(HScp)),
     ("zero", || Box::new(HZero)),
 ];
 
