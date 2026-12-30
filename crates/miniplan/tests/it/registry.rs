@@ -295,6 +295,38 @@ fn heuristic_planners_use_chosen_heuristic() {
     assert!((astar_hmax.plan_cost - 11.0).abs() < 1e-9, "{astar_hmax:?}");
 }
 
+/// Every planner proves a relaxed-unreachable goal unsolvable without walking through the
+/// 2^20 states of the switches it does not need.
+#[test]
+fn dead_ends_do_not_exhaust_the_state_space() {
+    let switches: Vec<String> = (0..20).map(|i| format!("s{i}")).collect();
+    let init: Vec<String> = switches.iter().map(|s| format!("(off {s})")).collect();
+    let source = format!(
+        "(define (domain d) (:requirements :strips) (:predicates (on ?s) (off ?s) (never))
+           (:action flip :parameters (?s) :precondition (off ?s) :effect (on ?s)))
+         (define (problem p) (:domain d) (:objects {switches}) (:init {init}) (:goal (never)))",
+        switches = switches.join(" "),
+        init = init.join(" "),
+    );
+    let (domain, problem) = load_combined_str(&source).expect("source parses");
+    let task = ground(&domain, &problem).expect("task grounds");
+    let limits = SearchLimits {
+        node_budget: Some(100),
+        ..SearchLimits::default()
+    };
+
+    // BFS has no estimate and no backward side, so it cannot tell.
+    for kind in KINDS.into_iter().filter(|kind| *kind != PlannerKind::Bfs) {
+        let outcome = Solver::new()
+            .solve_task(&task, &PlannerChoice::new(kind), &limits)
+            .expect("solve runs");
+        assert!(
+            matches!(outcome, SearchOutcome::Unsolvable(_)),
+            "{kind}: {outcome:?}"
+        );
+    }
+}
+
 /// Every built planner has a name and a description.
 #[test]
 fn built_planners_describe_themselves() {

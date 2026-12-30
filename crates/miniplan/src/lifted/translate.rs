@@ -6,6 +6,8 @@
 //! undeclared predicate, a wrong arity, an unbound variable or an unknown object. Equality
 //! is kept as a constraint on the parameters instead of being decided per binding.
 
+use std::time::Instant;
+
 use fixedbitset::FixedBitSet;
 use pddl::{
     ActionDefinition, AtomicFormula, ConditionalEffect, Domain, GoalDescription, InitElement,
@@ -15,9 +17,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
 use crate::ground::{
-    ActionCost, Atom, Vocabulary, check_metric, combined_precondition, declared_predicates,
-    extract_objects, extract_types, goal_literals, objects_of_type, reject_pddl_plus,
-    term_to_string, type_to_string,
+    ActionCost, Atom, Vocabulary, check_metric, check_product, combined_precondition,
+    declared_predicates, default_cost, extract_objects, extract_types, goal_literals,
+    objects_of_type, reject_unsupported, term_to_string, type_to_string,
 };
 use crate::lifted::state::LiftedState;
 use crate::lifted::task::{
@@ -32,7 +34,8 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 ///
 /// # Errors
 ///
-/// - [`MiniplanError::Unsupported`] for PDDL+ processes and events, derived predicates,
+/// - [`MiniplanError::Unsupported`] for durative actions, PDDL+ processes and events,
+///   `:constraints`, timed initial literals, `either` types, derived predicates,
 ///   quantified preconditions (`exists`, `forall`), conditional or quantified effects
 ///   (`when`, `forall`), function terms, and equalities over names that are not objects.
 /// - [`MiniplanError::Ground`] for a negated non-atom, an `imply` or a numeric comparison
@@ -60,12 +63,28 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 /// assert!(!task.is_goal(&task.init));
 /// ```
 pub fn lift(domain: &Domain, problem: &Problem) -> Result<LiftedTask, MiniplanError> {
-    reject_pddl_plus(domain)?;
+    lift_until(domain, problem, None)
+}
+
+/// Lifts like [`lift`], but gives up at `deadline`.
+///
+/// Only expanding a quantified goal takes long enough to need it.
+///
+/// # Errors
+///
+/// Returns the errors of [`lift`], and [`MiniplanError::SearchLimit`] once `deadline` has
+/// passed.
+pub(crate) fn lift_until(
+    domain: &Domain,
+    problem: &Problem,
+    deadline: Option<Instant>,
+) -> Result<LiftedTask, MiniplanError> {
+    reject_unsupported(domain, problem)?;
     check_metric(problem)?;
     reject_derived_predicates(domain)?;
 
-    let types = extract_types(domain);
-    let objects = extract_objects(domain, problem);
+    let types = extract_types(domain)?;
+    let objects = extract_objects(domain, problem)?;
     let mut symbols = Symbols::new(domain, &objects);
 
     let actions: Vec<&ActionDefinition> = domain
@@ -80,10 +99,16 @@ pub fn lift(domain: &Domain, problem: &Problem) -> Result<LiftedTask, MiniplanEr
 
     let mut schemas = Vec::new();
     for action in actions {
-        schemas.extend(lift_action(action, &symbols, &objects, &types)?);
+        schemas.extend(lift_action(
+            action,
+            &symbols,
+            &objects,
+            &types,
+            default_cost(problem),
+        )?);
     }
 
-    let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types);
+    let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, deadline);
     let (static_facts, init) = initial_facts(&symbols, &vocab, problem)?;
     let goal = goal_literals(problem, &vocab)?;
     let resolve = |atoms: &[Atom]| {
@@ -418,11 +443,12 @@ impl Scope<'_> {
     ///
     /// # Errors
     ///
-    /// Propagates the errors of [`Self::dnf`].
+    /// Propagates the errors of [`Self::dnf`] and [`check_product`].
     fn conjunction(&self, gds: &[GoalDescription]) -> Result<Vec<Conjunction>, MiniplanError> {
         let mut results = vec![Conjunction::default()];
         for g in gds {
             let sub = self.dnf(g)?;
+            check_product(results.len(), sub.len())?;
             results = results
                 .iter()
                 .flat_map(|l| sub.iter().map(move |r| l.and(r)))
@@ -473,18 +499,21 @@ impl Scope<'_> {
     }
 }
 
-/// Lifts one action into one schema per disjunct of its precondition.
+/// Lifts one action into one schema per disjunct of its precondition. An action that does
+/// not increase `total-cost` costs `default_cost`.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`Scope::dnf`], [`lift_effects`] and action-cost extraction.
+/// Returns the errors of [`parameters`], [`Scope::dnf`], [`lift_effects`] and action-cost
+/// extraction.
 fn lift_action(
     action: &ActionDefinition,
     symbols: &Symbols,
     objects: &[Object],
     types: &TypeHierarchy,
+    default_cost: u32,
 ) -> Result<Vec<Schema>, MiniplanError> {
-    let parameters = parameters(action, objects, types);
+    let parameters = parameters(action, objects, types)?;
     let scope = Scope {
         symbols,
         params: parameters
@@ -494,7 +523,7 @@ fn lift_action(
             .collect(),
     };
 
-    let cost = match ActionCost::of(action)? {
+    let cost = match ActionCost::of(action, default_cost)? {
         ActionCost::Constant(cost) => cost,
         ActionCost::Fluent(_) => {
             return Err(MiniplanError::Unsupported(format!(
@@ -527,16 +556,20 @@ fn lift_action(
 }
 
 /// The typed parameters of `action` with the objects each may take.
+///
+/// # Errors
+///
+/// Returns the error of [`type_to_string`] for a parameter's type.
 fn parameters(
     action: &ActionDefinition,
     objects: &[Object],
     types: &TypeHierarchy,
-) -> Vec<Parameter> {
+) -> Result<Vec<Parameter>, MiniplanError> {
     action
         .parameters()
         .iter()
         .map(|typed| {
-            let type_name = type_to_string(typed.type_());
+            let type_name = type_to_string(typed.type_())?;
             let names = objects_of_type(objects, &type_name, types);
             let candidates: Vec<ObjectId> = objects
                 .iter()
@@ -549,11 +582,11 @@ fn parameters(
                 allowed.insert(c as usize);
             }
 
-            Parameter {
+            Ok(Parameter {
                 name: typed.value().to_string(),
                 candidates,
                 allowed,
-            }
+            })
         })
         .collect()
 }

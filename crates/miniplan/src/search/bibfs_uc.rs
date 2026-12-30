@@ -124,14 +124,15 @@ impl<'a> Search<'a> {
         search
     }
 
-    /// Alternates forward and backward layers until a meet, a limit or forward exhaustion
-    /// ends the search.
+    /// Alternates forward and backward layers until a meet, a limit or the exhaustion of one
+    /// side ends the search.
     fn run(mut self) -> SearchOutcome {
         loop {
             // Every forward state is checked against all backward subgoals, the goal itself
             // included, when it is generated. Once forward runs dry no reachable state
-            // satisfies the goal. Backward regression alone may never run dry.
-            if self.forward_queue.is_empty() {
+            // satisfies the goal. Likewise every backward subgoal is checked against the initial
+            // state. Backward regression alone may never run dry.
+            if self.forward_queue.is_empty() || self.backward_queue.is_empty() {
                 return self.budget.unsolvable(self.stats);
             }
 
@@ -139,9 +140,7 @@ impl<'a> Search<'a> {
                 return outcome;
             }
 
-            if !self.backward_queue.is_empty()
-                && let Some(outcome) = self.expand_backward_layer()
-            {
+            if let Some(outcome) = self.expand_backward_layer() {
                 return outcome;
             }
         }

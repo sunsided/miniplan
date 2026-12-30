@@ -6,11 +6,11 @@ use std::collections::BinaryHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
-use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::outcome::{Budget, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::search::{Heuristic, PreparedHeuristic};
-use crate::task::{OpId, State, Task};
+use crate::task::{State, Task};
 
 /// An open A* node. Ordered by [`AstarNode::f_score`] only, smallest first.
 #[derive(Debug, Clone)]
@@ -21,8 +21,8 @@ struct AstarNode {
     g_score: f64,
     /// The state this node stands for.
     state: State,
-    /// The operators leading from the initial state to [`AstarNode::state`], in order.
-    path: Vec<OpId>,
+    /// The number of this node in the search's [`Trail`].
+    node: usize,
 }
 
 impl PartialEq for AstarNode {
@@ -78,13 +78,15 @@ impl Astar {
     }
 
     /// The successors of `node` that are neither closed nor reached more cheaply before,
-    /// recording their new `g` in `g_scores`. `estimate` and `index` belong to the task.
+    /// recording their new `g` in `g_scores` and their links in `trail`. `estimate`
+    /// and `index` belong to the task. States the heuristic calls dead ends are dropped.
     fn successors(
         estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &AstarNode,
         closed: &FxHashSet<State>,
         g_scores: &mut FxHashMap<State, f64>,
+        trail: &mut Trail,
     ) -> Vec<AstarNode> {
         let mut successors = Vec::new();
         for op in index.applicable(&node.state) {
@@ -103,13 +105,15 @@ impl Astar {
 
             g_scores.insert(next.clone(), new_g);
             let h = estimate(&next);
-            let mut path = node.path.clone();
-            path.push(op.id);
+            if h == HValue::INFINITY {
+                continue;
+            }
+
             successors.push(AstarNode {
                 f_score: HValue(new_g + h.0),
                 g_score: new_g,
                 state: next,
-                path,
+                node: trail.record(node.node, op.id),
             });
         }
 
@@ -139,12 +143,18 @@ impl Planner for Astar {
         let mut open = BinaryHeap::new();
         let mut g_scores = FxHashMap::default();
         let mut closed = FxHashSet::default();
+        let mut trail = Trail::default();
+
+        let init_h = estimate(&task.init);
+        if init_h == HValue::INFINITY {
+            return Ok(budget.unsolvable(stats));
+        }
 
         open.push(AstarNode {
-            f_score: estimate(&task.init),
+            f_score: init_h,
             g_score: 0.0,
             state: task.init.clone(),
-            path: Vec::new(),
+            node: Trail::ROOT,
         });
         g_scores.insert(task.init.clone(), 0.0);
 
@@ -155,14 +165,16 @@ impl Planner for Astar {
 
             stats.nodes_expanded += 1;
             if node.state.satisfies(&task.goal_pos, &task.goal_neg) {
-                return Ok(budget.plan(plan_from_ops(&node.path, task), stats));
+                return Ok(budget.plan(trail.plan(node.node, task), stats));
             }
 
             if budget.exhausted(&stats) {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in Self::successors(&estimate, &index, &node, &closed, &mut g_scores) {
+            for successor in
+                Self::successors(&estimate, &index, &node, &closed, &mut g_scores, &mut trail)
+            {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

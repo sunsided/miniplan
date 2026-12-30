@@ -333,7 +333,7 @@ mod tests {
         app.editing_input = Some(InputField::OutputPath);
 
         app.on_key(AppEvent::Char('q'));
-        assert_eq!(app.output_path, "-q");
+        assert_eq!(app.output_path, "plan.txtq");
         assert!(app.outcome.is_none());
 
         app.editing_input = None;
@@ -484,13 +484,12 @@ mod tests {
         app.solved_plan = Some(plan_of(2));
         app.outcome = Some(Ok(SearchOutcome::Unsolvable(SearchStats::default())));
         app.solving_state = SolvingState::Completed;
-        app.error = Some("old".to_owned());
         app.plan_scroll_offset = 1;
         app.max_nodes_input = "9".to_owned();
 
         app.on_key(AppEvent::Char('c'));
 
-        assert!(app.solved_plan.is_none() && app.outcome.is_none() && app.error.is_none());
+        assert!(app.solved_plan.is_none() && app.outcome.is_none());
         assert_eq!(app.solving_state, SolvingState::Idle);
         assert_eq!(app.plan_scroll_offset, 0);
         assert_eq!(app.max_nodes_input, "9");

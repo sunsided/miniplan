@@ -10,7 +10,7 @@
 //!     limits{budget used up?} -->|yes| limit[LimitReached]
 //!     limits -->|no| bound{"g_fwd + g_bwd >= best meet?"}
 //!     bound -->|yes| plan[Plan]
-//!     bound -->|no| done{forward exhausted?}
+//!     bound -->|no| done{one side exhausted?}
 //!     done -->|"yes, meet"| plan
 //!     done -->|"yes, no meet"| unsolvable[Unsolvable]
 //!     done -->|no| side{"g_fwd <= g_bwd?"}
@@ -19,9 +19,6 @@
 //!     fwd --> limits
 //!     bwd --> limits
 //! ```
-
-// TODO(perf): per-FactId bucket index over closed_other to avoid O(|closed|)
-//             meet scans (inherited from bibfs-uc).
 
 use std::collections::BinaryHeap;
 use std::hash::Hash;
@@ -154,9 +151,11 @@ impl<'a> Search<'a> {
 
     /// Returns the final outcome once the search is decided, or `None` to keep going.
     ///
-    /// The search is decided when the open minima of both sides cannot beat the best meet,
-    /// when both sides are empty, or when the forward side is exhausted after the backward
-    /// root was expanded.
+    /// The search is decided when the open minima of both sides cannot beat the best meet, or
+    /// when one side is exhausted. That side then has the exact cost of every node it can
+    /// reach and has matched each of them against the root of the other side, so the best
+    /// meet is final. Backward regression alone may never run dry: it keeps producing new,
+    /// possibly contradictory subgoals.
     fn check_finished(&mut self) -> Option<SearchOutcome> {
         if let (Some(forward_g), Some(backward_g)) = (self.forward.min_g(), self.backward.min_g())
             && let Some(meet) = self.meets.best()
@@ -165,16 +164,7 @@ impl<'a> Search<'a> {
             return Some(self.finish());
         }
 
-        let forward_empty = self.forward.is_empty();
-        let backward_empty = self.backward.is_empty();
-
-        // Forward Dijkstra has expanded every reachable state, and the backward root (the
-        // goal itself, g = 0) has been matched against each of them, so the best meet is
-        // final. Backward regression alone may never run dry: it keeps producing new,
-        // possibly contradictory subgoals.
-        let forward_exhausted = forward_empty && self.meets.has_backward();
-
-        if (forward_empty && backward_empty) || forward_exhausted {
+        if self.forward.is_empty() || self.backward.is_empty() {
             return Some(self.finish());
         }
 

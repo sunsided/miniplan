@@ -18,7 +18,8 @@ applyTo: "crates/miniplan/src/search.rs,crates/miniplan/src/search/**,crates/min
   reuses the same generators and oracles, for the termination exception above).
 - Optimality claims in docs (`describe()`, README, module docs) must hold. A planner marked
   optimal in `plan_validity.rs` must return shortest plans. Optimal planners that take a
-  heuristic need an admissible one (`hmax`, `zero`, `blind`). `hff` and `hadd` are not
+  heuristic need an admissible one (`hmax`, `zero`, or `blind` if every action costs at
+  least 1). `hff` and `hadd` are not
   admissible.
 - `SearchLimits` (time, node and memory budgets) are checked in the main loop of every planner, and
   hitting one returns `LimitReached`, never a partial plan.

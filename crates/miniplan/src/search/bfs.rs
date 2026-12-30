@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::outcome::{Budget, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 
@@ -53,14 +53,15 @@ impl Planner for Bfs {
         let mut stats = SearchStats::default();
         let mut queue = VecDeque::new();
         let mut closed = FxHashSet::default();
+        let mut trail = Trail::default();
 
-        queue.push_back((task.init.clone(), Vec::new()));
+        queue.push_back((task.init.clone(), Trail::ROOT));
         closed.insert(task.init.clone());
 
-        while let Some((state, path)) = queue.pop_front() {
+        while let Some((state, node)) = queue.pop_front() {
             stats.nodes_expanded += 1;
             if state.satisfies(&task.goal_pos, &task.goal_neg) {
-                return Ok(budget.plan(plan_from_ops(&path, task), stats));
+                return Ok(budget.plan(trail.plan(node, task), stats));
             }
 
             if budget.exhausted(&stats) {
@@ -71,9 +72,7 @@ impl Planner for Bfs {
                 let next = state.apply(op);
                 if closed.insert(next.clone()) {
                     stats.nodes_generated += 1;
-                    let mut new_path = path.clone();
-                    new_path.push(op.id);
-                    queue.push_back((next, new_path));
+                    queue.push_back((next, trail.record(node, op.id)));
                 }
             }
         }

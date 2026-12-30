@@ -32,6 +32,8 @@ pub use task::{
 };
 pub use translate::lift;
 
+pub(crate) use translate::lift_until;
+
 pub(crate) use relaxed::{Aggregate, Exploration};
 pub(crate) use successors::instantiate;
 

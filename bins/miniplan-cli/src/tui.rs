@@ -11,7 +11,8 @@
 //!     tick --> draw
 //! ```
 //!
-//! Searches run on a background thread ([`solver`]); [`App::tick`] picks up their result.
+//! Grounding and searches run on a background thread ([`solver`]); [`App::tick`] picks up
+//! their result.
 
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -140,12 +141,19 @@ fn cancel_solving(app: &mut App) {
     app.outcome = Some(Err("cancelled".to_string()));
 }
 
-/// Writes the solved plan to the configured output and flashes the result.
+/// Writes the solved plan to the configured output file and flashes the result.
+///
+/// Stdout is refused: the UI draws there, so the plan would be lost when the UI closes.
 fn write_solved_plan(app: &mut App) {
     let Some(plan) = &app.solved_plan else {
         app.set_flash_error("No plan to write".to_string());
         return;
     };
+
+    if matches!(app.output_path.as_str(), "" | "-") {
+        app.set_flash_error("Set Output to a file path first".to_string());
+        return;
+    }
 
     let message = match crate::plan_writer::write_plan(plan, &app.output_format, &app.output_path) {
         Ok(()) => "Plan written successfully".to_string(),
@@ -291,6 +299,20 @@ mod tests {
             Some("Plan written successfully")
         );
         assert!(written.contains("\"length\": 7"), "{written}");
+    }
+
+    /// Regression: `-` printed the plan into the UI and claimed success.
+    #[test]
+    fn w_refuses_stdout() {
+        let mut app = solved_app();
+        app.output_path = "-".to_owned();
+
+        assert!(handle_event(&mut app, AppEvent::Char('w')).is_continue());
+
+        assert_eq!(
+            app.flash_error.as_deref(),
+            Some("Set Output to a file path first")
+        );
     }
 
     /// A failing write is reported in the flash line.

@@ -15,7 +15,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
-    ScrollbarState,
+    ScrollbarState, Wrap,
 };
 
 use crate::tui::app::{App, AppFocus, InputField, ModalKind, SolvingState};
@@ -414,7 +414,7 @@ fn render_stats_panel(frame: &mut Frame, app: &App, area: Rect) {
         SolvingState::Completed | SolvingState::Failed => outcome_lines(app.outcome.as_ref()),
     };
 
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
 /// Statistics lines for a finished search, or a placeholder when there is no outcome.
@@ -679,7 +679,7 @@ mod tests {
                 "Heuristic: hff",
                 "Timeout: 300s",
                 "Max Nodes:",
-                "Output: -",
+                "Output: plan.txt",
                 "[ Solve ]",
                 " Statistics ",
                 "Ready to solve",

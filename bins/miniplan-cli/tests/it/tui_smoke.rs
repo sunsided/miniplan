@@ -9,11 +9,11 @@ fn miniplan() -> Command {
     Command::new(env!("CARGO_BIN_EXE_miniplan"))
 }
 
-/// `tui` without input files is a usage error (exit code 2).
+/// `tui` without input files is a usage error (exit code 5).
 #[test]
 fn tui_requires_files() {
     let mut cmd = miniplan();
-    cmd.arg("tui").assert().failure().code(2);
+    cmd.arg("tui").assert().failure().code(5);
 }
 
 /// `tui` refuses a bundle that has a domain but no problem.
@@ -29,7 +29,7 @@ fn tui_exits_on_no_problem() {
     let file = dir.path().join("input.pddl");
     std::fs::write(&file, content).expect("write fixture");
 
-    let assert = miniplan().arg("tui").arg(&file).assert().code(1);
+    let assert = miniplan().arg("tui").arg(&file).assert().code(5);
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
     assert!(stderr.contains("no problem definition found"), "{stderr}");
 }
@@ -49,7 +49,7 @@ fn tui_exits_on_no_domain() {
     let file = dir.path().join("input.pddl");
     std::fs::write(&file, content).expect("write fixture");
 
-    let assert = miniplan().arg("tui").arg(&file).assert().code(1);
+    let assert = miniplan().arg("tui").arg(&file).assert().code(5);
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
     assert!(stderr.contains("no domain definition found"), "{stderr}");
 }

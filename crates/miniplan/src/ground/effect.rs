@@ -84,7 +84,7 @@ fn collect_effect(
             plain_effect(pe, bindings, vocab, &mut atoms.add, &mut atoms.del)
         }
         ConditionalEffect::Forall(forall) => {
-            for inner in vocab.quantified_bindings(&forall.variables, bindings) {
+            for inner in vocab.quantified_bindings(&forall.variables, bindings)? {
                 for nested in &forall.effects {
                     collect_effect(nested, &inner, vocab, atoms)?;
                 }

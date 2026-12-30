@@ -1,8 +1,8 @@
 //! Action costs from `(increase (total-cost) ...)` effects.
 
-use pddl::{ActionDefinition, FluentExpression, FunctionHead, InitElement, Problem};
+use pddl::{ActionDefinition, Domain, FluentExpression, FunctionHead, InitElement, Problem};
 use pddl::{AssignOp, ConditionalEffect, EffectCondition, PrimitiveEffect};
-use pddl::{MetricFluentExpression, Optimization};
+use pddl::{MetricFluentExpression, Optimization, StructureDef};
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
@@ -15,8 +15,8 @@ pub(crate) type NumericValues = FxHashMap<Atom, f64>;
 /// How one action schema increases `total-cost`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionCost {
-    /// The same cost for every binding: the increase's constant, or unit cost `1`
-    /// when the action does not increase `total-cost`.
+    /// The same cost for every binding: the increase's constant, or [`default_cost`] when
+    /// the action does not increase `total-cost`.
     Constant(u32),
     /// The value of a numeric fluent such as `(dist ?a ?b)`, looked up in `:init` per
     /// binding.
@@ -25,14 +25,15 @@ pub(crate) enum ActionCost {
 
 impl ActionCost {
     /// Reads the cost of `action` from its single top-level `(increase (total-cost) x)`,
-    /// where `x` is a number or a numeric fluent.
+    /// where `x` is a number or a numeric fluent. Without one it is `default_cost`; see
+    /// [`default_cost`].
     ///
     /// # Errors
     ///
     /// Returns [`MiniplanError::Ground`] for a constant that is not a whole number in
     /// `0..=u32::MAX`, and [`MiniplanError::Unsupported`] for a cost increase inside a
     /// `forall` or `when`, more than one cost increase, or an arithmetic cost expression.
-    pub(crate) fn of(action: &ActionDefinition) -> Result<Self, MiniplanError> {
+    pub(crate) fn of(action: &ActionDefinition, default_cost: u32) -> Result<Self, MiniplanError> {
         let name = action.symbol().to_string();
         let unsupported = |what: &str| {
             Err(MiniplanError::Unsupported(format!(
@@ -58,7 +59,9 @@ impl ActionCost {
                     });
                 }
                 ConditionalEffect::Forall(_) | ConditionalEffect::When(_)
-                    if nested_cost_increase(ceffect) =>
+                    if primitive_effects(ceffect)
+                        .into_iter()
+                        .any(|pe| cost_increase(pe).is_some()) =>
                 {
                     return unsupported("`total-cost` increase inside `forall` or `when`");
                 }
@@ -66,7 +69,7 @@ impl ActionCost {
             }
         }
 
-        Ok(cost.unwrap_or(Self::Constant(1)))
+        Ok(cost.unwrap_or(Self::Constant(default_cost)))
     }
 
     /// The cost of the action under `bindings`.
@@ -105,6 +108,14 @@ impl ActionCost {
 
         whole_cost(value, action_name)
     }
+}
+
+/// The cost of an action that does not increase `total-cost`.
+///
+/// With a `:metric` such an action is free, as PDDL defines it. Without one every action
+/// counts `1`, so the plan cost is the number of steps.
+pub(crate) fn default_cost(problem: &Problem) -> u32 {
+    u32::from(problem.metric_spec().is_none())
 }
 
 /// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
@@ -155,37 +166,95 @@ pub(crate) fn numeric_values(problem: &Problem) -> NumericValues {
 /// The expression added to `total-cost` by `pe`, if it is such an increase.
 fn cost_increase(pe: &PrimitiveEffect) -> Option<&FluentExpression> {
     match pe {
-        PrimitiveEffect::AssignNumericFluent(op, head, exp) if is_total_cost_increase(op, head) => {
+        PrimitiveEffect::AssignNumericFluent(AssignOp::Increase, head, exp)
+            if is_total_cost(head) =>
+        {
             Some(exp)
         }
         _ => None,
     }
 }
 
-/// Whether a `forall` or `when` effect increases `total-cost` anywhere inside.
-fn nested_cost_increase(ceffect: &ConditionalEffect) -> bool {
+/// Every primitive effect of `ceffect`, those inside `forall` and `when` included.
+fn primitive_effects(ceffect: &ConditionalEffect) -> Vec<&PrimitiveEffect> {
     match ceffect {
-        ConditionalEffect::Effect(pe) => cost_increase(pe).is_some(),
-        ConditionalEffect::Forall(forall) => forall.effects.iter().any(nested_cost_increase),
+        ConditionalEffect::Effect(pe) => vec![pe],
+        ConditionalEffect::Forall(forall) => {
+            forall.effects.iter().flat_map(primitive_effects).collect()
+        }
         ConditionalEffect::When(when) => match &when.effect {
-            EffectCondition::Single(pe) => cost_increase(pe).is_some(),
-            EffectCondition::All(pes) => pes.iter().any(|pe| cost_increase(pe).is_some()),
+            EffectCondition::Single(pe) => vec![pe],
+            EffectCondition::All(pes) => pes.iter().collect(),
         },
     }
 }
 
-/// Whether the assignment `op head` is an `increase` of the `total-cost`
-/// function (with or without arguments), spelled in any case as PDDL allows.
-fn is_total_cost_increase(op: &AssignOp, head: &FunctionHead) -> bool {
-    if !matches!(op, AssignOp::Increase) {
-        return false;
-    }
+/// Fails if an action changes the plan cost in a way [`ActionCost`] cannot express.
+///
+/// Costs are read once, from `:init`. So `total-cost` may only be increased, and no action
+/// may change a numeric fluent that another cost reads. Changes to other numeric fluents
+/// are harmless: nothing reads them, as numeric conditions are rejected.
+///
+/// # Errors
+///
+/// Returns [`MiniplanError::Unsupported`] naming the action.
+pub(crate) fn reject_changing_costs(domain: &Domain) -> Result<(), MiniplanError> {
+    let effects: Vec<(&ActionDefinition, &PrimitiveEffect)> = domain
+        .structure()
+        .iter()
+        .filter_map(|def| match def {
+            StructureDef::Action(action) => Some(action),
+            _ => None,
+        })
+        .flat_map(|action| {
+            let ceffects = action.effect().iter().flatten();
+            ceffects
+                .flat_map(primitive_effects)
+                .map(move |pe| (action, pe))
+        })
+        .collect();
+    let read: Vec<&str> = effects
+        .iter()
+        .filter_map(|(_, pe)| match cost_increase(pe) {
+            Some(FluentExpression::Function(head)) => Some(function_name(head)),
+            _ => None,
+        })
+        .collect();
 
-    match head {
-        FunctionHead::Simple(fs) | FunctionHead::WithTerms(fs, _) => {
-            fs.eq_ignore_ascii_case("total-cost")
+    for (action, pe) in effects {
+        let PrimitiveEffect::AssignNumericFluent(op, head, _) = pe else {
+            continue;
+        };
+
+        let action = action.symbol().to_string();
+        let changed = function_name(head);
+        if is_total_cost(head) && !matches!(op, AssignOp::Increase) {
+            return Err(MiniplanError::Unsupported(format!(
+                "change of `total-cost` other than `increase` in action `{action}`"
+            )));
+        }
+
+        if read.iter().any(|name| name.eq_ignore_ascii_case(changed)) {
+            return Err(MiniplanError::Unsupported(format!(
+                "action cost from `{changed}`, which action `{action}` changes"
+            )));
         }
     }
+
+    Ok(())
+}
+
+/// The function `head` applies, without its arguments.
+fn function_name(head: &FunctionHead) -> &str {
+    match head {
+        FunctionHead::Simple(fs) | FunctionHead::WithTerms(fs, _) => fs,
+    }
+}
+
+/// Whether `head` is the `total-cost` function (with or without arguments), spelled in any
+/// case as PDDL allows.
+fn is_total_cost(head: &FunctionHead) -> bool {
+    function_name(head).eq_ignore_ascii_case("total-cost")
 }
 
 /// `val` as a whole cost.
@@ -214,7 +283,7 @@ fn whole_cost(val: f64, action_name: &str) -> Result<u32, MiniplanError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pddl::{Domain, Parser, StructureDef};
+    use pddl::Parser;
 
     /// The cost of the only action of `domain`.
     fn single_action_cost(domain: &str) -> Result<ActionCost, MiniplanError> {
@@ -228,7 +297,7 @@ mod tests {
             })
             .expect("domain should have an action");
 
-        ActionCost::of(action)
+        ActionCost::of(action, 1)
     }
 
     /// An upper-case `TOTAL-COST`, which parses since pddl 0.3, is the action cost.

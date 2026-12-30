@@ -20,7 +20,7 @@ pub use width::{LiftedWidth, WidthAlgorithm};
 pub enum LiftedHeuristic {
     /// Number of unsatisfied goal literals, positive and negative.
     GoalCount,
-    /// 0 in goal states, 1 elsewhere.
+    /// 0 in goal states, 1 elsewhere; admissible if every action costs at least 1.
     Blind,
     /// Always 0.
     Zero,

@@ -144,8 +144,16 @@ fn two_files_select_domain_by_name() {
             .contains("multiple domain definitions found (2); --domain is required")
     );
 
-    let (domain, _) = load_files_named(&paths, Some("d2"), None).expect("d2 is selected");
-    assert_eq!(domain.name().to_string(), "d2");
+    let (domain, _) = load_files_named(&paths, Some("d1"), None).expect("d1 is selected");
+    assert_eq!(domain.name().to_string(), "d1");
+}
+
+/// A problem is only loaded with the domain it names.
+#[test]
+fn problem_for_another_domain_is_rejected() {
+    let (_dir, paths) = write_files(&[("d.pddl", DOMAIN_D2), ("p.pddl", PROBLEM_P1)]);
+
+    assert!(parse_error(load_files(&paths)).contains("problem 'p1' is for domain 'd1', not 'd2'"));
 }
 
 /// With one definition per kind across two files, a given name must still match it.

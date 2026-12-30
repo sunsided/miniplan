@@ -6,8 +6,9 @@ use crate::task::{State, Task};
 
 /// A blind heuristic that returns 0 at the goal and 1 otherwise.
 ///
-/// This is the simplest admissible heuristic, equivalent to
-/// treating the search as uniform-cost with goal checking.
+/// It is admissible only if every operator costs at least 1. With cheaper operators, such as
+/// free ones, it overestimates and A* may return a plan that is not the cheapest; use
+/// [`HZero`](crate::heuristic::HZero) there.
 ///
 /// # Examples
 ///

@@ -47,7 +47,8 @@ mod successors;
 #[cfg(test)]
 mod test_support;
 
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use crate::error::MiniplanError;
 use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HMax, HZero};
@@ -130,7 +131,8 @@ impl std::hash::Hash for HValue {
 /// ```
 #[derive(Debug, Clone)]
 pub struct SearchLimits {
-    /// Maximum wall-clock time for the search.
+    /// Maximum wall-clock time for the search. [`Solver::solve_pddl`] counts grounding or
+    /// lifting towards it, too.
     ///
     /// Checked between expansions, so a search can overrun it by one expansion: one
     /// state's successor generation and heuristic evaluations. The width-based lifted
@@ -197,6 +199,9 @@ pub trait Heuristic: Send + Sync {
     fn name(&self) -> &str;
 
     /// Estimate the cost from `state` to the goal in `task`.
+    ///
+    /// [`HValue::INFINITY`] means that the goal is unreachable from `state`: [`Astar`] and
+    /// [`Gbfs`] drop such a state.
     fn estimate(&self, task: &Task, state: &State) -> HValue;
 
     /// Prepare to estimate many states of `task`.
@@ -335,10 +340,10 @@ pub type PlannerFactory =
 pub struct Registry {
     /// Registered planners by [`RegisteredPlanner::name`]. A later registration under the
     /// same name replaces the earlier one.
-    planners: rustc_hash::FxHashMap<String, RegisteredPlanner>,
+    planners: BTreeMap<String, RegisteredPlanner>,
     /// Registered lifted planners by [`RegisteredLiftedPlanner::name`]. A later registration
     /// under the same name replaces the earlier one.
-    lifted_planners: rustc_hash::FxHashMap<String, RegisteredLiftedPlanner>,
+    lifted_planners: BTreeMap<String, RegisteredLiftedPlanner>,
 }
 
 impl Registry {
@@ -346,8 +351,8 @@ impl Registry {
     #[must_use]
     pub fn with_builtins() -> Self {
         let mut r = Self {
-            planners: rustc_hash::FxHashMap::default(),
-            lifted_planners: rustc_hash::FxHashMap::default(),
+            planners: BTreeMap::new(),
+            lifted_planners: BTreeMap::new(),
         };
         r.register_builtins();
         r
@@ -453,7 +458,7 @@ impl Registry {
         (registered.factory)(cfg)
     }
 
-    /// Iterate over all registered planners.
+    /// Iterate over all registered planners, sorted by name.
     pub fn planners(&self) -> impl Iterator<Item = &RegisteredPlanner> {
         self.planners.values()
     }
@@ -477,7 +482,7 @@ impl Registry {
         (registered.factory)(cfg)
     }
 
-    /// Iterate over all registered lifted planners.
+    /// Iterate over all registered lifted planners, sorted by name.
     pub fn lifted_planners(&self) -> impl Iterator<Item = &RegisteredLiftedPlanner> {
         self.lifted_planners.values()
     }
@@ -596,6 +601,9 @@ impl Solver {
 
     /// Solve a parsed PDDL problem: lift it for a lifted planner, ground it otherwise.
     ///
+    /// The time budget covers both steps. If it runs out before the search starts, the
+    /// outcome is [`SearchOutcome::LimitReached`] with no expanded nodes.
+    ///
     /// # Errors
     ///
     /// Returns the errors of [`lift`](crate::lifted::lift) or
@@ -629,14 +637,29 @@ impl Solver {
         choice: &PlannerChoice,
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
-        if choice.kind.is_lifted() {
-            let task = crate::lifted::lift(domain, problem)?;
+        let start = Instant::now();
+        let deadline = limits.time_budget.and_then(|time| start.checked_add(time));
+        let rest = || SearchLimits {
+            time_budget: limits
+                .time_budget
+                .map(|time| time.saturating_sub(start.elapsed())),
+            ..limits.clone()
+        };
 
-            self.solve_lifted_task(&task, choice, limits)
+        let result = if choice.kind.is_lifted() {
+            crate::lifted::lift_until(domain, problem, deadline)
+                .and_then(|task| self.solve_lifted_task(&task, choice, &rest()))
         } else {
-            let task = crate::ground::ground(domain, problem)?;
+            crate::ground::ground_until(domain, problem, deadline)
+                .and_then(|task| self.solve_task(&task, choice, &rest()))
+        };
 
-            self.solve_task(&task, choice, limits)
+        match result {
+            Err(MiniplanError::SearchLimit(_)) => Ok(SearchOutcome::LimitReached(SearchStats {
+                elapsed: start.elapsed(),
+                ..SearchStats::default()
+            })),
+            result => result,
         }
     }
 }

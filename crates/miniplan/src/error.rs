@@ -13,21 +13,13 @@ pub enum MiniplanError {
     #[error("unsupported PDDL requirement: {0}")]
     Unsupported(String),
 
-    /// A type mismatch was detected.
-    #[error("type mismatch: {0}")]
-    TypeMismatch(String),
-
     /// An error occurred during grounding.
     #[error("grounding error: {0}")]
     Ground(String),
 
-    /// A search limit was reached.
+    /// A search limit was reached before the search could start, for example while grounding.
     #[error("search limit reached: {0}")]
     SearchLimit(String),
-
-    /// No plan was found.
-    #[error("no plan found")]
-    NoPlan,
 
     /// An I/O error occurred.
     #[error("I/O error: {0}")]
