@@ -539,3 +539,36 @@ fn solve_rejects_bad_options() {
         stderr(&unknown)
     );
 }
+
+/// A plan from `solve --validate --format ipc` passes `validate`; without its last step it
+/// fails with exit code 1 and the unmet goal.
+#[test]
+fn validate_accepts_own_plan_and_rejects_a_cut_one() {
+    let example = example("gripper-small.pddl");
+    let plan_path = temp_path("validate.plan").display().to_string();
+    let solved = run(&[
+        "solve",
+        &example,
+        "--validate",
+        "--format",
+        "ipc",
+        "--output",
+        &plan_path,
+    ]);
+    assert_eq!(solved.status.code(), Some(0), "{}", stderr(&solved));
+
+    let valid = run(&["validate", &example, "--plan", &plan_path]);
+    assert_eq!(valid.status.code(), Some(0), "{}", stderr(&valid));
+    assert!(stdout(&valid).starts_with("Plan is valid."));
+
+    let plan = std::fs::read_to_string(&plan_path).expect("plan was written");
+    let (cut, _) = plan
+        .trim_end()
+        .rsplit_once('\n')
+        .expect("plan has several lines");
+    std::fs::write(&plan_path, cut).expect("temp file is writable");
+
+    let invalid = run(&["validate", &example, "--plan", &plan_path]);
+    assert_eq!(invalid.status.code(), Some(1), "{}", stderr(&invalid));
+    assert!(stdout(&invalid).contains("goal is not satisfied"));
+}

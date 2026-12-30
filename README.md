@@ -152,6 +152,7 @@ Available heuristics:
 |---------|-------------|
 | `solve` | Solve a PDDL problem |
 | `check` | Parse and ground a problem (no search) |
+| `validate` | Check a plan file with an independent validator (`--plan`); exits with 0 if it is valid, 1 if not |
 | `list-planners` | Show available planners and heuristics |
 | `tui` | Interactive terminal UI: pick a domain and problem, tune the solver, run it and view the plan |
 
@@ -168,6 +169,7 @@ Available heuristics:
 | `-o, --output` | `-` | Output file (`-` for stdout) |
 | `--format` | `plain` | Output format: `plain` writes steps as `(move(a,b))`, `ipc` as `(move a b)` for plan validators, `json` an object; `pop` plans add `; order i < j` lines or a JSON `orderings` list |
 | `--stats` | — | Print search statistics to stderr |
+| `--validate` | — | Check the plan and its cost with an independent validator before writing it |
 | `--domain` | — | Domain name (when input contains multiple) |
 | `--problem` | — | Problem name (when input contains multiple) |
 | `-v` | — | Verbosity (count-based: `-v` info, `-vv` debug, `-vvv` trace) |
@@ -357,6 +359,18 @@ task example           # Run the full example suite
 
 A [pre-commit](https://pre-commit.com/) configuration is included (`.pre-commit-config.yaml`) for lint checks before commits.
 
+## Benchmarks
+
+`scripts/benchmark.py` measures coverage on the problem sets of past planning competitions. It
+checks every plan with [`pddl-validate`](https://crates.io/crates/pddl-validate), which shares
+no code with miniplan, and never counts an error as solved.
+
+```bash
+cargo build --release
+git clone https://github.com/aibasel/downward-benchmarks
+python3 scripts/benchmark.py downward-benchmarks --config gbfs:hff --config astar:hmax --per-domain 3
+```
+
 ## Project Layout
 
 ```text
@@ -377,7 +391,6 @@ Taskfile.dist.yaml       Task definitions
 ## Roadmap
 
 - Landmark heuristics
-- Plan validation
 - More PDDL coverage: numeric fluents and durative actions
 
 ## MSRV

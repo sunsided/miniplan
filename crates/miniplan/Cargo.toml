@@ -23,6 +23,7 @@ heuristic-search.workspace = true
 width-search.workspace = true
 
 [dev-dependencies]
+pddl-validate.workspace = true
 proptest.workspace = true
 criterion.workspace = true
 pretty_assertions.workspace = true
