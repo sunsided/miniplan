@@ -151,6 +151,38 @@ pub(super) fn plan_from_ops(ops: &[OpId], task: &Task) -> Plan {
     plan
 }
 
+/// How a forward search reached each of its nodes: one parent link per generated node.
+///
+/// Nodes are numbered in the order they are recorded. A link takes 16 bytes however deep
+/// the node is, where a copy of the path would grow with the depth.
+#[derive(Default)]
+pub(super) struct Trail(Vec<(usize, OpId)>);
+
+impl Trail {
+    /// The number of the search root, which has no link.
+    pub(super) const ROOT: usize = usize::MAX;
+
+    /// Records a node reached from node `parent` through `op` and returns its number.
+    pub(super) fn record(&mut self, parent: usize, op: OpId) -> usize {
+        self.0.push((parent, op));
+
+        self.0.len() - 1
+    }
+
+    /// The plan that leads from the root to `node`.
+    pub(super) fn plan(&self, mut node: usize, task: &Task) -> Plan {
+        let mut ops = Vec::new();
+        while node != Self::ROOT {
+            let (parent, op) = self.0[node];
+            ops.push(op);
+            node = parent;
+        }
+
+        ops.reverse();
+        plan_from_ops(&ops, task)
+    }
+}
+
 /// Collects the operators on the path from `node` up to the root of `parents`.
 ///
 /// The result is ordered from `node` towards the root: reverse it for a forward search tree,

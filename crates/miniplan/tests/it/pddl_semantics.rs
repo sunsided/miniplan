@@ -174,6 +174,77 @@ const CASES: &[Case] = &[
         grounded: Expected::Plan(&["go(s,m)", "go(m,t)"]),
         lifted: Expected::Error("numeric fluent"),
     },
+    Case {
+        name: "durative action",
+        pddl: "(define (domain d) (:requirements :strips :durative-actions)
+                 (:predicates (done))
+                 (:durative-action go :parameters () :duration (= ?duration 5)
+                   :condition () :effect (at end (done))))
+               (define (problem p) (:domain d) (:init) (:goal (done)))",
+        grounded: Expected::Error("durative action `go`"),
+        lifted: Expected::Error("durative action `go`"),
+    },
+    Case {
+        name: "problem constraints",
+        pddl: "(define (domain d) (:requirements :strips :constraints)
+                 (:predicates (done) (bad))
+                 (:action unsafe :parameters () :precondition () :effect (and (bad) (done))))
+               (define (problem p) (:domain d) (:init) (:goal (done))
+                 (:constraints (always (not (bad)))))",
+        grounded: Expected::Error("`:constraints`"),
+        lifted: Expected::Error("`:constraints`"),
+    },
+    Case {
+        name: "timed initial literal",
+        pddl: "(define (domain d) (:requirements :strips :timed-initial-literals)
+                 (:predicates (open) (done))
+                 (:action go :parameters () :precondition (open) :effect (done)))
+               (define (problem p) (:domain d) (:init (at 5 (open))) (:goal (done)))",
+        grounded: Expected::Error("timed initial literal"),
+        lifted: Expected::Error("timed initial literal"),
+    },
+    Case {
+        name: "either type of a parameter",
+        pddl: "(define (domain d) (:requirements :strips :typing) (:types a b)
+                 (:predicates (done))
+                 (:action go :parameters (?x - (either a b)) :precondition () :effect (done)))
+               (define (problem p) (:domain d) (:objects o - b) (:init) (:goal (done)))",
+        grounded: Expected::Error("type `(either a b)`"),
+        lifted: Expected::Error("type `(either a b)`"),
+    },
+    Case {
+        name: "action without a cost under a metric",
+        pddl: "(define (domain d) (:requirements :strips :action-costs)
+                 (:predicates (mid) (done)) (:functions (total-cost))
+                 (:action free1 :parameters () :precondition () :effect (mid))
+                 (:action free2 :parameters () :precondition (mid) :effect (done))
+                 (:action paid :parameters () :precondition ()
+                   :effect (and (done) (increase (total-cost) 1))))
+               (define (problem p) (:domain d) (:init (= (total-cost) 0)) (:goal (done))
+                 (:metric minimize (total-cost)))",
+        grounded: Expected::Plan(&["free1", "free2"]),
+        lifted: Expected::Plan(&["paid"]),
+    },
+    Case {
+        name: "unknown object in an equality",
+        pddl: "(define (domain d) (:requirements :strips :equality)
+                 (:predicates (done))
+                 (:action go :parameters (?x) :precondition (= ?x house) :effect (done)))
+               (define (problem p) (:domain d) (:objects home) (:init) (:goal (done)))",
+        grounded: Expected::Error("unknown object `house`"),
+        lifted: Expected::Error("not an object"),
+    },
+    Case {
+        name: "disjunctions that multiply out too far",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (p ?x) (q ?x) (done))
+                 (:action go :parameters ()
+                   :precondition (forall (?x) (or (p ?x) (q ?x))) :effect (done)))
+               (define (problem p) (:domain d)
+                 (:objects a b c d e f g h i j k l m n o r s t) (:init) (:goal (done)))",
+        grounded: Expected::Error("alternatives"),
+        lifted: Expected::Error("quantified precondition"),
+    },
 ];
 
 /// Solves `pddl` with `kind` and returns the outcome or the error.

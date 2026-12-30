@@ -14,7 +14,7 @@
 //!     limits{budget used up?} -->|yes| limit[LimitReached]
 //!     limits -->|no| bound{"bound >= best meet?"}
 //!     bound -->|yes| plan[Plan]
-//!     bound -->|no| done{both sides exhausted?}
+//!     bound -->|no| done{one side exhausted?}
 //!     done -->|"yes, meet"| plan
 //!     done -->|"yes, no meet"| unsolvable[Unsolvable]
 //!     done -->|no| side{"f_fwd <= f_bwd?"}
@@ -191,7 +191,9 @@ impl<'a> Search<'a> {
     /// Returns the final outcome once the search is decided, or `None` to keep going.
     ///
     /// The search is decided when the [`frontier_bound`] reaches the best meet's cost, or
-    /// when both sides are exhausted.
+    /// when one side is exhausted. That side then has the exact cost of every
+    /// useful node it can reach and has matched each of them against the root of the other
+    /// side, so the best meet is final.
     fn check_finished(&mut self) -> Option<SearchOutcome> {
         let bound = frontier_bound(
             self.forward.min_priority(BY_F),
@@ -201,7 +203,8 @@ impl<'a> Search<'a> {
         );
 
         if self.meets.best().is_some_and(|meet| bound >= meet.cost)
-            || (self.forward.is_exhausted() && self.backward.is_exhausted())
+            || self.forward.is_exhausted()
+            || self.backward.is_exhausted()
         {
             return Some(self.finish());
         }

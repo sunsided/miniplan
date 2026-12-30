@@ -86,11 +86,6 @@ impl MeetIndex {
         self.best.as_ref()
     }
 
-    /// Returns `true` once at least one backward subgoal has been labelled.
-    pub(super) fn has_backward(&self) -> bool {
-        !self.backward_labelled.subgoals.is_empty()
-    }
-
     /// Records the forward `state`, labelled at cost `g`, and checks it against every
     /// expanded subgoal it satisfies.
     pub(super) fn label_forward(&mut self, state: &State, g: f64) {

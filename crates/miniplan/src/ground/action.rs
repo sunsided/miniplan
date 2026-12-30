@@ -1,5 +1,7 @@
 //! The grounding entry point: fact universe, initial state, goal and operators.
 
+use std::time::Instant;
+
 use pddl::{
     ActionDefinition, Domain, GoalDescription, PredicateAtomicFormula, Problem, StructureDef,
 };
@@ -7,7 +9,7 @@ use pddl::{AtomicFormula, InitElement, Literal, PreconditionGoalDescription, Ter
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::ground::cost::{ActionCost, NumericValues, check_metric, numeric_values};
+use crate::ground::cost::{ActionCost, NumericValues, check_metric, default_cost, numeric_values};
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
@@ -15,7 +17,7 @@ use crate::ground::formula::{
     Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
 };
 use crate::ground::types::{
-    Binding, extract_objects, extract_types, objects_of_type, type_to_string, visit_bindings,
+    Binding, extract_objects, extract_types, objects_of_type, typed_params, visit_bindings,
 };
 use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 
@@ -40,16 +42,32 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 ///   or an unknown object;
 /// - an action cost is not a whole number, or a cost fluent has no value.
 ///
-/// Returns [`MiniplanError::Unsupported`] when the domain has a PDDL+
-/// `:process` or `:event`, the goal is disjunctive, an action cost is not a
-/// number or a single fluent (see [`ActionCost`]), or the `:metric` is not
-/// `(minimize (total-cost))`.
+/// Returns [`MiniplanError::Unsupported`] when the domain has a
+/// `:durative-action` or a PDDL+ `:process` or `:event`, there are
+/// `:constraints` or timed initial literals, a type is an `either` of several
+/// types, the goal is disjunctive, a formula has too many alternatives, an
+/// action cost is not a number or a single fluent (see [`ActionCost`]), or the
+/// `:metric` is not `(minimize (total-cost))`.
 pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError> {
-    reject_pddl_plus(domain)?;
+    ground_until(domain, problem, None)
+}
+
+/// Grounds like [`ground`], but gives up at `deadline`.
+///
+/// # Errors
+///
+/// Returns the errors of [`ground`], and [`MiniplanError::SearchLimit`] once `deadline` has
+/// passed.
+pub(crate) fn ground_until(
+    domain: &Domain,
+    problem: &Problem,
+    deadline: Option<Instant>,
+) -> Result<Task, MiniplanError> {
+    reject_unsupported(domain, problem)?;
     check_metric(problem)?;
 
-    let types = extract_types(domain);
-    let objects = extract_objects(domain, problem);
+    let types = extract_types(domain)?;
+    let objects = extract_objects(domain, problem)?;
     let derived_rules = collect_derived(domain)?;
     let derived_heads = derived_rules
         .rules
@@ -59,6 +77,7 @@ pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError>
         declared_predicates(domain).chain(derived_heads),
         &objects,
         &types,
+        deadline,
     );
 
     let mut table = FactTable::default();
@@ -78,6 +97,7 @@ pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError>
                 vocab: &vocab,
                 statics: &statics,
                 values: &values,
+                default_cost: default_cost(problem),
             };
             ground_action(action, &context, &mut table, &mut operators)?;
         }
@@ -140,23 +160,37 @@ pub(crate) fn declared_predicates(domain: &Domain) -> impl Iterator<Item = (Stri
         .map(|pred| (pred.predicate().to_string(), pred.variables().len()))
 }
 
-/// Fails on the first PDDL+ process or event of the domain.
+/// Fails on the first construct that a classical task cannot express: a
+/// durative action, a PDDL+ process or event, `:constraints` or a timed
+/// initial literal.
 ///
-/// Both change the state on their own, so grounding only the actions would
-/// plan as if they did not exist.
+/// Skipping one would report a solvable problem as unsolvable, or return a plan
+/// that breaks the problem's own rules.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Unsupported`] naming the process or event.
-pub(crate) fn reject_pddl_plus(domain: &Domain) -> Result<(), MiniplanError> {
+/// Returns [`MiniplanError::Unsupported`] naming the construct.
+pub(crate) fn reject_unsupported(domain: &Domain, problem: &Problem) -> Result<(), MiniplanError> {
     for def in domain.structure().iter() {
         let unsupported = match def {
+            StructureDef::DurativeAction(action) => {
+                format!("durative action `{}`", **action.symbol())
+            }
             StructureDef::Process(process) => format!("PDDL+ process `{}`", **process.symbol()),
             StructureDef::Event(event) => format!("PDDL+ event `{}`", **event.symbol()),
             _ => continue,
         };
 
         return Err(MiniplanError::Unsupported(unsupported));
+    }
+
+    if !domain.constraints().is_empty() || !problem.constraints().is_empty() {
+        return Err(MiniplanError::Unsupported("`:constraints`".into()));
+    }
+
+    let mut init = problem.init().iter();
+    if init.any(|elem| matches!(elem, InitElement::At(..))) {
+        return Err(MiniplanError::Unsupported("timed initial literal".into()));
     }
 
     Ok(())
@@ -392,6 +426,8 @@ struct ActionContext<'a> {
     statics: &'a Statics<'a>,
     /// The numeric fluents of `:init`, for action costs.
     values: &'a NumericValues,
+    /// The cost of actions that do not increase `total-cost`; see [`default_cost`].
+    default_cost: u32,
 }
 
 /// Grounds one action schema into operators, one per parameter binding and
@@ -403,8 +439,8 @@ struct ActionContext<'a> {
 ///
 /// # Errors
 ///
-/// Returns the errors of [`walk_goal_description`], [`extract_effects`] and
-/// [`ActionCost`].
+/// Returns the errors of [`walk_goal_description`], [`extract_effects`],
+/// [`ActionCost`], [`typed_params`] and [`Vocabulary::check_deadline`].
 fn ground_action(
     action: &ActionDefinition,
     context: &ActionContext<'_>,
@@ -415,24 +451,19 @@ fn ground_action(
         vocab,
         statics,
         values,
+        default_cost,
     } = context;
     let action_name = action.symbol().to_string();
-    let params: Vec<(String, String)> = action
-        .parameters()
-        .iter()
-        .map(|typed_var| {
-            (
-                typed_var.value().to_string(),
-                type_to_string(typed_var.type_()),
-            )
-        })
-        .collect();
+    let params = typed_params(action.parameters())?;
     let precondition = combined_precondition(action);
-    let cost = ActionCost::of(action)?;
+    let cost = ActionCost::of(action, *default_cost)?;
 
     check_formula(&precondition, &params, vocab)?;
     let guards = StaticGuards::new(&precondition, &params, statics);
-    let admits = |partial: &[Binding]| guards.admit(partial);
+    let admits = |partial: &[Binding]| {
+        vocab.check_deadline()?;
+        Ok(guards.admit(partial))
+    };
     visit_bindings(&params, vocab.objects, vocab.types, admits, |bindings| {
         let mut dnf = walk_goal_description(&precondition, bindings, vocab)?;
         dnf.retain(|literals| statics.admits(literals));
@@ -522,7 +553,6 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::ground::types::generate_bindings;
     use crate::pddl_io::load_combined_str;
 
     /// A problem over the objects `a` to `d` with the static predicate `edge`, the fluent
@@ -546,9 +576,9 @@ mod tests {
     /// The names of the operators that the full product of bindings yields once
     /// [`Statics::admits`] has filtered it: the oracle for the guards.
     fn filtered_product(domain: &Domain, problem: &Problem) -> Vec<String> {
-        let types = extract_types(domain);
-        let objects = extract_objects(domain, problem);
-        let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types);
+        let types = extract_types(domain).expect("types are supported");
+        let objects = extract_objects(domain, problem).expect("types are supported");
+        let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, None);
         let rules = collect_derived(domain).expect("no derived predicates");
         let (_, init) = initial_facts(problem, &vocab, &rules).expect("initial facts are valid");
         let statics = Statics {
@@ -562,7 +592,7 @@ mod tests {
         let params = ["?x", "?y", "?z"].map(|name| (name.to_owned(), "object".to_owned()));
 
         let mut names = Vec::new();
-        for bindings in generate_bindings(&params, &objects, &types) {
+        for bindings in vocab.bindings(&params).expect("no deadline") {
             let dnf = walk_goal_description(&precondition, &bindings, &vocab).expect("walks");
             for _ in dnf.iter().filter(|literals| statics.admits(literals)) {
                 names.push(operator_name("go", &bindings));

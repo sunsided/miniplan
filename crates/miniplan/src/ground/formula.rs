@@ -5,16 +5,24 @@
 //! with an undeclared predicate, a wrong arity, an unbound variable or an
 //! unknown object is an error instead of being dropped.
 
+use std::time::Instant;
+
 use pddl::{AtomicFormula, FunctionTerm, GoalDescription, Literal, PredicateAtomicFormula, Term};
-use pddl::{Typed, Variable};
+use pddl::{EqualityAtomicFormula, Typed, Variable};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
-use crate::ground::types::{Binding, generate_bindings, typed_params};
+use crate::ground::types::{Binding, typed_params, visit_bindings};
 use crate::task::{Fact, FactId, Object, State, TypeHierarchy};
 
 /// A grounded atom as `(predicate name, argument names)`.
 pub(crate) type Atom = (String, Vec<String>);
+
+/// The most conjunctions that multiplying two disjunctions may produce.
+///
+/// `(forall (?x) (or (p ?x) (q ?x)))` doubles their number with every object, so without a
+/// limit a small file uses up all memory.
+const MAX_ALTERNATIVES: usize = 1 << 16;
 
 /// One conjunction of a formula in disjunctive normal form.
 ///
@@ -40,21 +48,41 @@ pub(crate) struct Vocabulary<'a> {
     pub(crate) objects: &'a [Object],
     /// The domain's type hierarchy.
     pub(crate) types: &'a TypeHierarchy,
+    /// When grounding must stop; `None` lets it run to the end.
+    deadline: Option<Instant>,
 }
 
 impl<'a> Vocabulary<'a> {
-    /// The vocabulary of `predicates` (name and arity) over `objects`.
+    /// The vocabulary of `predicates` (name and arity) over `objects`, for grounding that
+    /// must stop at `deadline`.
     pub(crate) fn new(
         predicates: impl IntoIterator<Item = (String, usize)>,
         objects: &'a [Object],
         types: &'a TypeHierarchy,
+        deadline: Option<Instant>,
     ) -> Self {
         Self {
             arities: predicates.into_iter().collect(),
             object_names: objects.iter().map(|o| o.name.as_str()).collect(),
             objects,
             types,
+            deadline,
         }
+    }
+
+    /// Fails once the deadline has passed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::SearchLimit`] after the deadline.
+    pub(crate) fn check_deadline(&self) -> Result<(), MiniplanError> {
+        if self.deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(MiniplanError::SearchLimit(
+                "time budget used up before the search started".into(),
+            ));
+        }
+
+        Ok(())
     }
 
     /// Checks that `atom` names a declared predicate with the right arity and
@@ -84,32 +112,93 @@ impl<'a> Vocabulary<'a> {
         }
 
         for arg in args {
-            if arg.starts_with('?') {
-                return error(format!("unbound variable `{arg}`"));
-            }
-            if !self.object_names.contains(arg.as_str()) {
-                return error(format!("unknown object `{arg}`"));
+            if let Some(problem) = self.name_problem(arg) {
+                return error(problem);
             }
         }
 
         Ok(())
     }
 
+    /// What is wrong with the grounded term `name`, or `None` if it is a known object.
+    fn name_problem(&self, name: &str) -> Option<String> {
+        if name.starts_with('?') {
+            Some(format!("unbound variable `{name}`"))
+        } else if self.object_names.contains(name) {
+            None
+        } else {
+            Some(format!("unknown object `{name}`"))
+        }
+    }
+
+    /// Whether both sides of `equality` name the same object under `bindings`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MiniplanError::Ground`] if a side is an unbound variable or not a known
+    /// object. Such an equality would always be false, which hides the typo.
+    pub(super) fn equality_holds(
+        &self,
+        equality: &EqualityAtomicFormula<Term>,
+        bindings: &[Binding],
+    ) -> Result<bool, MiniplanError> {
+        let first = term_to_string(equality.first(), bindings);
+        let second = term_to_string(equality.second(), bindings);
+
+        for name in [&first, &second] {
+            if let Some(problem) = self.name_problem(name) {
+                return Err(MiniplanError::Ground(format!(
+                    "{problem} in `(= {first} {second})`"
+                )));
+            }
+        }
+
+        Ok(first == second)
+    }
+
+    /// Every assignment of objects to the typed `params`, in the order of
+    /// [`visit_bindings`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Vocabulary::check_deadline`].
+    pub(super) fn bindings(
+        &self,
+        params: &[(String, String)],
+    ) -> Result<Vec<Vec<Binding>>, MiniplanError> {
+        let mut all = Vec::new();
+        visit_bindings(
+            params,
+            self.objects,
+            self.types,
+            |_| self.check_deadline().map(|()| true),
+            |binding| {
+                all.push(binding.to_vec());
+                Ok(())
+            },
+        )?;
+
+        Ok(all)
+    }
+
     /// Every binding of the quantified `vars` over their typed objects, each
     /// followed by `outer`, so the quantified variables shadow outer ones of
     /// the same name.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`typed_params`] and [`Vocabulary::bindings`].
     pub(crate) fn quantified_bindings(
         &self,
         vars: &[Typed<Variable>],
         outer: &[Binding],
-    ) -> Vec<Vec<Binding>> {
-        generate_bindings(&typed_params(vars), self.objects, self.types)
-            .into_iter()
-            .map(|mut inner| {
-                inner.extend_from_slice(outer);
-                inner
-            })
-            .collect()
+    ) -> Result<Vec<Vec<Binding>>, MiniplanError> {
+        let mut all = self.bindings(&typed_params(vars)?)?;
+        for inner in &mut all {
+            inner.extend_from_slice(outer);
+        }
+
+        Ok(all)
     }
 }
 
@@ -124,7 +213,10 @@ impl<'a> Vocabulary<'a> {
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] for a negated non-atomic formula, an
-/// `imply`, a numeric comparison, or an atom [`Vocabulary::check`] rejects.
+/// `imply`, a numeric comparison, or an atom or equality over names that
+/// [`Vocabulary`] does not know, [`MiniplanError::Unsupported`] for a formula with too many
+/// alternatives (see [`check_product`]), and the errors of
+/// [`Vocabulary::quantified_bindings`].
 pub(crate) fn walk_goal_description(
     gd: &GoalDescription,
     bindings: &[Binding],
@@ -142,7 +234,7 @@ pub(crate) fn walk_goal_description(
             let mut results = vec![LiteralSet::default()];
             for g in gds {
                 let sub = walk_goal_description(g, bindings, vocab)?;
-                results = cartesian_product_dnf(&results, &sub);
+                results = cartesian_product_dnf(&results, &sub)?;
             }
 
             Ok(results)
@@ -172,16 +264,18 @@ pub(crate) fn walk_goal_description(
         }
         GoalDescription::ForAll(vars, body) => {
             let mut results = vec![LiteralSet::default()];
-            for inner in vocab.quantified_bindings(vars, bindings) {
+            for inner in vocab.quantified_bindings(vars, bindings)? {
+                vocab.check_deadline()?;
                 let sub = walk_goal_description(body, &inner, vocab)?;
-                results = cartesian_product_dnf(&results, &sub);
+                results = cartesian_product_dnf(&results, &sub)?;
             }
 
             Ok(results)
         }
         GoalDescription::Exists(vars, body) => {
             let mut all = Vec::new();
-            for inner in vocab.quantified_bindings(vars, bindings) {
+            for inner in vocab.quantified_bindings(vars, bindings)? {
+                vocab.check_deadline()?;
                 all.extend(walk_goal_description(body, &inner, vocab)?);
             }
 
@@ -203,7 +297,8 @@ pub(crate) fn walk_goal_description(
 ///
 /// # Errors
 ///
-/// Returns the error of [`Vocabulary::check`] for the atom.
+/// Returns the error of [`Vocabulary::check`] for the atom or of
+/// [`Vocabulary::equality_holds`].
 fn walk_atomic_formula(
     af: &AtomicFormula<Term>,
     positive: bool,
@@ -211,15 +306,11 @@ fn walk_atomic_formula(
     vocab: &Vocabulary<'_>,
 ) -> Result<Vec<LiteralSet>, MiniplanError> {
     match af {
-        AtomicFormula::Equality(eq) => {
-            let same =
-                term_to_string(eq.first(), bindings) == term_to_string(eq.second(), bindings);
-            Ok(if same == positive {
-                vec![LiteralSet::default()]
-            } else {
-                vec![]
-            })
-        }
+        AtomicFormula::Equality(eq) => Ok(if vocab.equality_holds(eq, bindings)? == positive {
+            vec![LiteralSet::default()]
+        } else {
+            vec![]
+        }),
         AtomicFormula::Predicate(pred) => {
             let atom = ground_atom(pred, bindings);
             vocab.check(&atom)?;
@@ -284,7 +375,16 @@ fn function_term_to_string(ft: &FunctionTerm, bindings: &[Binding]) -> String {
 ///
 /// Every pair of conjunctions is merged. If either side is empty (false), the
 /// product is empty (false) too.
-fn cartesian_product_dnf(left: &[LiteralSet], right: &[LiteralSet]) -> Vec<LiteralSet> {
+///
+/// # Errors
+///
+/// Returns the error of [`check_product`].
+fn cartesian_product_dnf(
+    left: &[LiteralSet],
+    right: &[LiteralSet],
+) -> Result<Vec<LiteralSet>, MiniplanError> {
+    check_product(left.len(), right.len())?;
+
     let mut result = Vec::new();
     for l in left {
         for r in right {
@@ -296,7 +396,26 @@ fn cartesian_product_dnf(left: &[LiteralSet], right: &[LiteralSet]) -> Vec<Liter
         }
     }
 
-    result
+    Ok(result)
+}
+
+/// Checks that a conjunction of two disjunctions with `left` and `right` alternatives
+/// stays within [`MAX_ALTERNATIVES`].
+///
+/// A single long disjunction is fine: its size grows with the input, not exponentially.
+///
+/// # Errors
+///
+/// Returns [`MiniplanError::Unsupported`] if both sides have several alternatives and their
+/// product is above the limit.
+pub(crate) fn check_product(left: usize, right: usize) -> Result<(), MiniplanError> {
+    if left > 1 && right > 1 && left.saturating_mul(right) > MAX_ALTERNATIVES {
+        return Err(MiniplanError::Unsupported(format!(
+            "formula with more than {MAX_ALTERNATIVES} alternatives once `or` is multiplied out"
+        )));
+    }
+
+    Ok(())
 }
 
 /// The facts grounding has met so far, with dense ids in order of first use.
@@ -371,7 +490,7 @@ mod tests {
             type_name: "object".into(),
         });
         let types = TypeHierarchy::new();
-        let vocab = Vocabulary::new([("p".to_owned(), 1)], &objects, &types);
+        let vocab = Vocabulary::new([("p".to_owned(), 1)], &objects, &types, None);
         let gd = GoalDescription::from_str(src).expect("goal parses");
 
         walk_goal_description(&gd, &bindings(), &vocab)
@@ -434,6 +553,8 @@ mod tests {
             ("(p ?a ?b)", "`p` takes 1 arguments, not 2"),
             ("(p ?z)", "unbound variable `?z`"),
             ("(not (p c))", "unknown object `c`"),
+            ("(= ?a c)", "unknown object `c`"),
+            ("(not (= ?z ?a))", "unbound variable `?z`"),
         ] {
             let Err(MiniplanError::Ground(msg)) = walk(src) else {
                 panic!("{src} should be rejected");

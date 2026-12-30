@@ -5,7 +5,7 @@
 //!
 //! # Available heuristics
 //!
-//! - [`BlindHeuristic`] — returns 0 at goal, 1 otherwise.
+//! - [`BlindHeuristic`] — returns 0 at goal, 1 otherwise; admissible if every action costs at least 1.
 //! - [`GoalCountHeuristic`] — counts unsatisfied goal facts.
 //! - [`HAdd`] — additive heuristic (Bonet & Geffner, 2001).
 //! - [`HMax`] — max heuristic (Bonet & Geffner, 2001).

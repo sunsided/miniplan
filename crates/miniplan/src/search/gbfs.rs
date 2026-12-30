@@ -8,10 +8,10 @@ use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
 use crate::search::Heuristic;
-use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::outcome::{Budget, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
-use crate::task::{OpId, State, Task};
+use crate::task::{State, Task};
 
 /// An open GBFS node. Ordered by [`GbfsNode::h_score`] only, smallest first.
 #[derive(Debug, Clone)]
@@ -20,10 +20,8 @@ struct GbfsNode {
     h_score: HValue,
     /// The state this node stands for.
     state: State,
-    /// The operators leading from the initial state to [`GbfsNode::state`], in order.
-    path: Vec<OpId>,
-    /// Path cost from the initial state. Tracked but never used for ordering.
-    g_score: f64,
+    /// The number of this node in the search's [`Trail`].
+    node: usize,
 }
 
 impl PartialEq for GbfsNode {
@@ -76,13 +74,15 @@ impl Gbfs {
         Gbfs { heuristic }
     }
 
-    /// The successors of `node` that are not closed yet. `index` is built from `task`.
+    /// The successors of `node` that are not closed yet, recording their links in `trail`.
+    /// `index` is built from `task`. States the heuristic calls dead ends are dropped.
     fn successors(
         &self,
         task: &Task,
         index: &SuccessorIndex<'_>,
         node: &GbfsNode,
         closed: &FxHashSet<State>,
+        trail: &mut Trail,
     ) -> Vec<GbfsNode> {
         let mut successors = Vec::new();
         for op in index.applicable(&node.state) {
@@ -92,13 +92,14 @@ impl Gbfs {
             }
 
             let h = self.heuristic.estimate(task, &next);
-            let mut path = node.path.clone();
-            path.push(op.id);
+            if h == HValue::INFINITY {
+                continue;
+            }
+
             successors.push(GbfsNode {
                 h_score: h,
                 state: next,
-                path,
-                g_score: node.g_score + f64::from(op.cost),
+                node: trail.record(node.node, op.id),
             });
         }
 
@@ -126,12 +127,17 @@ impl Planner for Gbfs {
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut closed = FxHashSet::default();
+        let mut trail = Trail::default();
+
+        let init_h = self.heuristic.estimate(task, &task.init);
+        if init_h == HValue::INFINITY {
+            return Ok(budget.unsolvable(stats));
+        }
 
         open.push(GbfsNode {
-            h_score: self.heuristic.estimate(task, &task.init),
+            h_score: init_h,
             state: task.init.clone(),
-            path: Vec::new(),
-            g_score: 0.0,
+            node: Trail::ROOT,
         });
 
         while let Some(node) = open.pop() {
@@ -141,14 +147,14 @@ impl Planner for Gbfs {
 
             stats.nodes_expanded += 1;
             if node.state.satisfies(&task.goal_pos, &task.goal_neg) {
-                return Ok(budget.plan(plan_from_ops(&node.path, task), stats));
+                return Ok(budget.plan(trail.plan(node.node, task), stats));
             }
 
             if budget.exhausted(&stats) {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &index, &node, &closed) {
+            for successor in self.successors(task, &index, &node, &closed, &mut trail) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

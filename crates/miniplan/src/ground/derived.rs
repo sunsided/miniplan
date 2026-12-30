@@ -10,8 +10,8 @@ use pddl::{DerivedPredicate, Domain, GoalDescription, Literal, StructureDef, Ter
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
-use crate::ground::formula::{Vocabulary, ground_atom, term_to_string};
-use crate::ground::types::{Binding, generate_bindings, typed_params};
+use crate::ground::formula::{Vocabulary, ground_atom};
+use crate::ground::types::{Binding, typed_params};
 use crate::task::Fact;
 
 /// One `(:derived (head ?params) body)` rule.
@@ -69,7 +69,8 @@ fn derived_predicates(domain: &Domain) -> impl Iterator<Item = &DerivedPredicate
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when the head is a fluent, or the body
-/// references the head itself, another derived predicate, or a fluent.
+/// references the head itself, another derived predicate, or a fluent, and the
+/// error of [`typed_params`] for the head's parameters.
 fn validate_rule(
     dp: &DerivedPredicate,
     fluent_names: &FxHashSet<String>,
@@ -94,7 +95,7 @@ fn validate_rule(
     )?;
 
     Ok(DerivedRule {
-        params: typed_params(head.variables()),
+        params: typed_params(head.variables())?,
         head_name,
         body: body.clone(),
     })
@@ -242,7 +243,8 @@ fn collect_pred_names_in_gd_inner(gd: &GoalDescription, names: &mut FxHashSet<St
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a rule body contains a numeric
-/// comparison or an atom [`Vocabulary::check`] rejects.
+/// comparison or an atom [`Vocabulary::check`] rejects, and the error of
+/// [`Vocabulary::bindings`].
 pub(crate) fn derive(
     rule_set: &DerivedRuleSet,
     init_facts: &FxHashSet<Fact>,
@@ -250,7 +252,8 @@ pub(crate) fn derive(
 ) -> Result<Vec<Fact>, MiniplanError> {
     let mut derived = Vec::new();
     for rule in &rule_set.rules {
-        for bindings in &generate_bindings(&rule.params, vocab.objects, vocab.types) {
+        for bindings in &vocab.bindings(&rule.params)? {
+            vocab.check_deadline()?;
             if eval_gd(&rule.body, bindings, init_facts, vocab)? {
                 derived.push(Fact {
                     predicate: rule.head_name.clone(),
@@ -355,7 +358,7 @@ fn eval_quantified(
 ) -> Result<bool, MiniplanError> {
     let decisive = quantifier == Quantifier::Exists;
 
-    for combined in vocab.quantified_bindings(vars, bindings) {
+    for combined in vocab.quantified_bindings(vars, bindings)? {
         if eval_gd(body, &combined, facts, vocab)? == decisive {
             return Ok(decisive);
         }
@@ -369,7 +372,8 @@ fn eval_quantified(
 ///
 /// # Errors
 ///
-/// Returns the error of [`Vocabulary::check`] for the atom.
+/// Returns the error of [`Vocabulary::check`] for the atom or of
+/// [`Vocabulary::equality_holds`].
 fn eval_atomic_formula(
     af: &AtomicFormula<Term>,
     bindings: &[Binding],
@@ -377,9 +381,7 @@ fn eval_atomic_formula(
     vocab: &Vocabulary<'_>,
 ) -> Result<bool, MiniplanError> {
     match af {
-        AtomicFormula::Equality(eq) => {
-            Ok(term_to_string(eq.first(), bindings) == term_to_string(eq.second(), bindings))
-        }
+        AtomicFormula::Equality(eq) => vocab.equality_holds(eq, bindings),
         AtomicFormula::Predicate(pred) => {
             let atom = ground_atom(pred, bindings);
             vocab.check(&atom)?;

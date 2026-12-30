@@ -15,8 +15,8 @@ pub(crate) type NumericValues = FxHashMap<Atom, f64>;
 /// How one action schema increases `total-cost`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionCost {
-    /// The same cost for every binding: the increase's constant, or unit cost `1`
-    /// when the action does not increase `total-cost`.
+    /// The same cost for every binding: the increase's constant, or [`default_cost`] when
+    /// the action does not increase `total-cost`.
     Constant(u32),
     /// The value of a numeric fluent such as `(dist ?a ?b)`, looked up in `:init` per
     /// binding.
@@ -25,14 +25,15 @@ pub(crate) enum ActionCost {
 
 impl ActionCost {
     /// Reads the cost of `action` from its single top-level `(increase (total-cost) x)`,
-    /// where `x` is a number or a numeric fluent.
+    /// where `x` is a number or a numeric fluent. Without one it is `default_cost`; see
+    /// [`default_cost`].
     ///
     /// # Errors
     ///
     /// Returns [`MiniplanError::Ground`] for a constant that is not a whole number in
     /// `0..=u32::MAX`, and [`MiniplanError::Unsupported`] for a cost increase inside a
     /// `forall` or `when`, more than one cost increase, or an arithmetic cost expression.
-    pub(crate) fn of(action: &ActionDefinition) -> Result<Self, MiniplanError> {
+    pub(crate) fn of(action: &ActionDefinition, default_cost: u32) -> Result<Self, MiniplanError> {
         let name = action.symbol().to_string();
         let unsupported = |what: &str| {
             Err(MiniplanError::Unsupported(format!(
@@ -66,7 +67,7 @@ impl ActionCost {
             }
         }
 
-        Ok(cost.unwrap_or(Self::Constant(1)))
+        Ok(cost.unwrap_or(Self::Constant(default_cost)))
     }
 
     /// The cost of the action under `bindings`.
@@ -105,6 +106,14 @@ impl ActionCost {
 
         whole_cost(value, action_name)
     }
+}
+
+/// The cost of an action that does not increase `total-cost`.
+///
+/// With a `:metric` such an action is free, as PDDL defines it. Without one every action
+/// counts `1`, so the plan cost is the number of steps.
+pub(crate) fn default_cost(problem: &Problem) -> u32 {
+    u32::from(problem.metric_spec().is_none())
 }
 
 /// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
@@ -228,7 +237,7 @@ mod tests {
             })
             .expect("domain should have an action");
 
-        ActionCost::of(action)
+        ActionCost::of(action, 1)
     }
 
     /// An upper-case `TOTAL-COST`, which parses since pddl 0.3, is the action cost.

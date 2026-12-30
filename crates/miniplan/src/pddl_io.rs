@@ -24,9 +24,9 @@
 use std::fs;
 use std::path::Path;
 
-use pddl::{Domain, Parser, Problem};
+use pddl::Parser;
 
-pub use pddl::PddlFile;
+pub use pddl::{Domain, PddlFile, Problem};
 
 use crate::error::MiniplanError;
 
@@ -165,20 +165,14 @@ fn missing<T: Definition>() -> MiniplanError {
     MiniplanError::Parse(format!("no {} definition found", T::KIND))
 }
 
-/// Error for several definitions of kind `T` where one is needed; `hint`
-/// tells the user how to pick one.
-fn ambiguous<T: Definition>(defs: &[T], hint: &str) -> MiniplanError {
-    MiniplanError::Parse(format!(
-        "multiple {} definitions found ({}); {hint}: {}",
-        T::KIND,
-        defs.len(),
-        names(defs)
-    ))
-}
-
 /// Error for several definitions of kind `T` and no name to pick one.
 fn name_required<T: Definition>(defs: &[T]) -> MiniplanError {
-    ambiguous(defs, &format!("--{} is required", T::KIND))
+    MiniplanError::Parse(format!(
+        "multiple {kind} definitions found ({}); --{kind} is required: {}",
+        defs.len(),
+        names(defs),
+        kind = T::KIND,
+    ))
 }
 
 /// Returns the definition called `name`.
@@ -221,22 +215,37 @@ fn select_definition<T: Definition>(defs: &[T], name: Option<&str>) -> Result<T,
     }
 }
 
-/// Fails unless `file` holds at least one domain and one problem, checking
-/// domains first.
+/// Picks one domain and one problem out of `file` and checks that they belong together.
+///
+/// A missing kind is reported before anything else. Otherwise the domain is resolved
+/// completely before the problem.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Parse`] for the first missing kind.
-fn require_both(file: &PddlFile) -> Result<(), MiniplanError> {
-    if file.domains.is_empty() {
-        return Err(missing::<Domain>());
-    }
-
-    if file.problems.is_empty() {
+/// Returns the errors of [`select_definition`] for the domain and then the problem, and
+/// [`MiniplanError::Parse`] when the problem is for another domain.
+fn select_pair(
+    file: &PddlFile,
+    domain_name: Option<&str>,
+    problem_name: Option<&str>,
+) -> Result<(Domain, Problem), MiniplanError> {
+    if !file.domains.is_empty() && file.problems.is_empty() {
         return Err(missing::<Problem>());
     }
 
-    Ok(())
+    let domain = select_definition(&file.domains, domain_name)?;
+    let problem = select_definition(&file.problems, problem_name)?;
+
+    if !domain.has_name(problem.domain()) {
+        return Err(MiniplanError::Parse(format!(
+            "problem '{}' is for domain '{}', not '{}'",
+            problem.display_name(),
+            problem.domain(),
+            domain.display_name()
+        )));
+    }
+
+    Ok((domain, problem))
 }
 
 /// Load a combined PDDL file (domain + problem) from a string.
@@ -246,8 +255,9 @@ fn require_both(file: &PddlFile) -> Result<(), MiniplanError> {
 /// # Errors
 ///
 /// Returns [`MiniplanError::Parse`] when `s` is not valid PDDL, when it lacks
-/// a domain or a problem definition, or when it holds more than one of either
-/// (use [`load_combined_str_named`] to pick one).
+/// a domain or a problem definition, when it holds more than one of either
+/// (use [`load_combined_str_named`] to pick one), or when the problem is for
+/// another domain.
 ///
 /// # Examples
 ///
@@ -267,18 +277,7 @@ fn require_both(file: &PddlFile) -> Result<(), MiniplanError> {
 /// assert_eq!(domain.name().to_string(), "test");
 /// ```
 pub fn load_combined_str(s: &str) -> Result<(Domain, Problem), MiniplanError> {
-    let parsed = load_pddl_file_str(s)?;
-    require_both(&parsed)?;
-
-    if parsed.domains.len() > 1 {
-        return Err(ambiguous(&parsed.domains, "use --domain to select one"));
-    }
-
-    if parsed.problems.len() > 1 {
-        return Err(ambiguous(&parsed.problems, "use --problem to select one"));
-    }
-
-    Ok((parsed.domains[0].clone(), parsed.problems[0].clone()))
+    load_combined_str_named(s, None, None)
 }
 
 /// Load a combined PDDL file, selecting by name if multiple definitions exist.
@@ -290,30 +289,14 @@ pub fn load_combined_str(s: &str) -> Result<(Domain, Problem), MiniplanError> {
 ///
 /// Returns [`MiniplanError::Parse`] when `s` is not valid PDDL, or, for the
 /// domain and then the problem: when there is no definition, when there are
-/// several and no name is given, or when no definition has the given name.
+/// several and no name is given, or when no definition has the given name. Also
+/// when the problem is for another domain.
 pub fn load_combined_str_named(
     s: &str,
     domain_name: Option<&str>,
     problem_name: Option<&str>,
 ) -> Result<(Domain, Problem), MiniplanError> {
-    let parsed = load_pddl_file_str(s)?;
-
-    let domain = select_definition(&parsed.domains, domain_name)?;
-    let problem = select_definition(&parsed.problems, problem_name)?;
-
-    Ok((domain, problem))
-}
-
-/// Concatenates the definitions of several parsed files, in file order.
-fn merge_pddl_files(files: &[PddlFile]) -> PddlFile {
-    let mut domains = Vec::new();
-    let mut problems = Vec::new();
-    for f in files {
-        domains.extend(f.domains.iter().cloned());
-        problems.extend(f.problems.iter().cloned());
-    }
-
-    PddlFile { domains, problems }
+    select_pair(&load_pddl_file_str(s)?, domain_name, problem_name)
 }
 
 /// Load a domain and problem from one or two file paths.
@@ -328,9 +311,8 @@ pub fn load_files(paths: &[impl AsRef<Path>]) -> Result<(Domain, Problem), Minip
 
 /// Load from files with optional name selection.
 ///
-/// One file is handled like [`load_combined_str_named`]. With two files, their
-/// definitions are merged; a name is then only required for a kind that has
-/// more than one definition, but a given name is always checked.
+/// The definitions of all files are merged, then handled like those of
+/// [`load_combined_str_named`].
 ///
 /// # Errors
 ///
@@ -338,73 +320,30 @@ pub fn load_files(paths: &[impl AsRef<Path>]) -> Result<(Domain, Problem), Minip
 ///   entries.
 /// - [`MiniplanError::Io`] when a file cannot be read.
 /// - [`MiniplanError::Parse`] when a file is not valid PDDL, a domain or
-///   problem definition is missing, several exist and no name is given, or no
-///   definition has the given name.
+///   problem definition is missing, several exist and no name is given, no
+///   definition has the given name, or the problem is for another domain.
 pub fn load_files_named(
     paths: &[impl AsRef<Path>],
     domain_name: Option<&str>,
     problem_name: Option<&str>,
 ) -> Result<(Domain, Problem), MiniplanError> {
-    match paths {
-        [] => Err(MiniplanError::Parse("no input files provided".into())),
-        [path] => {
-            let source = read_source(path.as_ref())?;
-            load_combined_str_named(&source, domain_name, problem_name)
-        }
-        [first, second] => {
-            let first = read_source(first.as_ref())?;
-            let second = read_source(second.as_ref())?;
-            let merged =
-                merge_pddl_files(&[load_pddl_file_str(&first)?, load_pddl_file_str(&second)?]);
-            select_from_merged(&merged, domain_name, problem_name)
-        }
-        _ => Err(MiniplanError::Parse("expected 1 or 2 input files".into())),
-    }
-}
-
-/// Picks the domain and problem out of the merged definitions of two files.
-///
-/// All presence and ambiguity checks run before any name lookup.
-///
-/// # Errors
-///
-/// Returns [`MiniplanError::Parse`] when a kind is missing, when a kind has
-/// several definitions and no name, or when no definition has the given name.
-fn select_from_merged(
-    merged: &PddlFile,
-    domain_name: Option<&str>,
-    problem_name: Option<&str>,
-) -> Result<(Domain, Problem), MiniplanError> {
-    require_both(merged)?;
-
-    if merged.domains.len() > 1 && domain_name.is_none() {
-        return Err(name_required(&merged.domains));
+    match paths.len() {
+        0 => return Err(MiniplanError::Parse("no input files provided".into())),
+        1 | 2 => {}
+        _ => return Err(MiniplanError::Parse("expected 1 or 2 input files".into())),
     }
 
-    if merged.problems.len() > 1 && problem_name.is_none() {
-        return Err(name_required(&merged.problems));
+    let mut merged = PddlFile {
+        domains: Vec::new(),
+        problems: Vec::new(),
+    };
+    for path in paths {
+        let file = load_pddl_file_str(&read_source(path.as_ref())?)?;
+        merged.domains.extend(file.domains);
+        merged.problems.extend(file.problems);
     }
 
-    let domain = pick_unique_or_named(&merged.domains, domain_name)?;
-    let problem = pick_unique_or_named(&merged.problems, problem_name)?;
-
-    Ok((domain, problem))
-}
-
-/// Returns the definition called `name`, or the only one when no name is given.
-///
-/// `defs` must not be empty, and `name` must be `Some` when there are several
-/// definitions; [`select_from_merged`] checks both beforehand.
-///
-/// # Errors
-///
-/// Returns [`MiniplanError::Parse`] when no definition has the given name,
-/// or (unreachable after those checks) when `defs` is empty.
-fn pick_unique_or_named<T: Definition>(defs: &[T], name: Option<&str>) -> Result<T, MiniplanError> {
-    match name {
-        Some(name) => find_named(defs, name),
-        None => defs.first().cloned().ok_or_else(missing::<T>),
-    }
+    select_pair(&merged, domain_name, problem_name)
 }
 
 /// A collection of loaded PDDL domains and problems with their source paths.
