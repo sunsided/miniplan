@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/sunsided/miniplan/compare/v0.5.1...v0.6.0) - 2026-12-30
+
+### Changed
+
+- Reject action costs that change along the plan
+- Bound the partial-order planner in its property tests
+- Bound the partial-order planner in its property tests
+- Explain why relaxed costs are never NaN
+- Index the task once per search for the relaxed heuristics
+- Find applicable operators through an index ([#52](https://github.com/sunsided/miniplan/pull/52))
+- Check static preconditions while binding parameters ([#53](https://github.com/sunsided/miniplan/pull/53))
+- Count effect conditions in the relaxed plans of h^FF ([#51](https://github.com/sunsided/miniplan/pull/51))
+- State what StaticGuards::admit expects from its caller
+- Accept facts outside the task in the successor index
+- Check static preconditions while binding parameters
+- Find applicable operators through an index
+- Count effect conditions in the relaxed plans of h^FF
+
+### Fixed
+
+- Fix CLI exit codes, IPC output and hidden TUI errors
+- Fix wrong answers from unread PDDL and unbounded grounding
+- Correct the operator counts and timings for lifted planning
+
 ## [0.5.1](https://github.com/sunsided/miniplan/compare/v0.5.0...v0.5.1) - 2026-12-28
 
 ### Changed

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.5.1...miniplan-cli-v0.6.0) - 2026-12-30
+
+### Changed
+
+- Index the task once per search for the relaxed heuristics
+
+### Fixed
+
+- Fix CLI exit codes, IPC output and hidden TUI errors
+- Correct the operator counts and timings for lifted planning
+
 ## [0.5.1](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.5.0...miniplan-cli-v0.5.1) - 2026-12-28
 
 ### Changed
