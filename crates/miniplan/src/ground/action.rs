@@ -1,7 +1,9 @@
 //! The grounding entry point: fact universe, initial state, goal and operators.
 
-use pddl::{ActionDefinition, Domain, GoalDescription, Problem, StructureDef};
-use pddl::{InitElement, PreconditionGoalDescription};
+use pddl::{
+    ActionDefinition, Domain, GoalDescription, PredicateAtomicFormula, Problem, StructureDef,
+};
+use pddl::{AtomicFormula, InitElement, Literal, PreconditionGoalDescription, Term};
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
@@ -9,9 +11,11 @@ use crate::ground::cost::{ActionCost, NumericValues, check_metric, numeric_value
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
-use crate::ground::formula::{Atom, FactTable, LiteralSet, Vocabulary, walk_goal_description};
+use crate::ground::formula::{
+    Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
+};
 use crate::ground::types::{
-    Binding, extract_objects, extract_types, generate_bindings, type_to_string,
+    Binding, extract_objects, extract_types, objects_of_type, type_to_string, visit_bindings,
 };
 use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 
@@ -277,14 +281,104 @@ impl Statics<'_> {
     /// Negative atoms are not checked, so the relaxed heuristics, which ignore
     /// negative conditions, see the same operators as the lifted planners do.
     fn admits(&self, literals: &LiteralSet) -> bool {
-        literals.pos.iter().all(|(predicate, args)| {
-            self.fluent.contains(predicate)
-                || self.init.contains(&Fact {
-                    predicate: predicate.clone(),
-                    args: args.clone(),
-                })
+        literals.pos.iter().all(|atom| self.can_hold(atom.clone()))
+    }
+
+    /// Whether `atom` can ever hold: its predicate is fluent, or it is an initial fact.
+    fn can_hold(&self, (predicate, args): Atom) -> bool {
+        self.fluent.contains(&predicate) || self.init.contains(&Fact { predicate, args })
+    }
+}
+
+/// The static atoms an action requires, by the parameter that completes them.
+///
+/// They reject a partial parameter binding as soon as it breaks one of them, so the
+/// grounder does not visit the bindings that start with it. Only atoms of the top-level
+/// conjunction count. [`Statics::admits`] checks the rest on complete bindings.
+struct StaticGuards<'a> {
+    /// Entry `i` holds the atoms whose last parameter to be bound is parameter `i`.
+    by_parameter: Vec<Vec<&'a PredicateAtomicFormula<Term>>>,
+    /// The static facts.
+    statics: &'a Statics<'a>,
+}
+
+impl<'a> StaticGuards<'a> {
+    /// Collects the guards that `precondition` puts on `params`, given as `(variable, type
+    /// name)` pairs.
+    fn new(
+        precondition: &'a GoalDescription,
+        params: &[(String, String)],
+        statics: &'a Statics<'a>,
+    ) -> Self {
+        let mut atoms = Vec::new();
+        collect_conjuncts(precondition, &mut atoms);
+
+        let mut by_parameter = vec![Vec::new(); params.len()];
+        for atom in atoms {
+            if !statics.fluent.contains(&atom.predicate().to_string())
+                && let Some(last) = last_parameter(atom, params)
+            {
+                by_parameter[last].push(atom);
+            }
+        }
+
+        Self {
+            by_parameter,
+            statics,
+        }
+    }
+
+    /// Whether the atoms that the last parameter of `partial` completes all hold.
+    fn admit(&self, partial: &[Binding]) -> bool {
+        partial.len().checked_sub(1).is_none_or(|last| {
+            self.by_parameter[last]
+                .iter()
+                .all(|atom| self.statics.can_hold(ground_atom(atom, partial)))
         })
     }
+}
+
+/// Appends the positive predicate atoms of the top-level conjunction of `gd` to `atoms`.
+fn collect_conjuncts<'a>(
+    gd: &'a GoalDescription,
+    atoms: &mut Vec<&'a PredicateAtomicFormula<Term>>,
+) {
+    match gd {
+        GoalDescription::And(gds) => {
+            for gd in gds {
+                collect_conjuncts(gd, atoms);
+            }
+        }
+        GoalDescription::AtomicFormula(AtomicFormula::Predicate(atom))
+        | GoalDescription::Literal(Literal::AtomicFormula(AtomicFormula::Predicate(atom))) => {
+            atoms.push(atom);
+        }
+        _ => {}
+    }
+}
+
+/// The position in `params` of the last parameter `atom` uses.
+///
+/// `None` if it uses none, or if it has a function term or a variable outside `params`.
+/// The formula walk rejects the last two.
+fn last_parameter(
+    atom: &PredicateAtomicFormula<Term>,
+    params: &[(String, String)],
+) -> Option<usize> {
+    let mut last = None;
+    for term in atom.values() {
+        match term {
+            Term::Name(_) => {}
+            Term::Variable(variable) => {
+                let variable = variable.to_string();
+                let position = params.iter().position(|(name, _)| *name == variable)?;
+                last = last.max(Some(position));
+            }
+            Term::Function(_) => return None,
+        }
+    }
+
+    last
 }
 
 /// What grounding an action reads besides the action itself.
@@ -301,7 +395,8 @@ struct ActionContext<'a> {
 /// precondition disjunct, and appends them to `operators`.
 ///
 /// Disjuncts that need a static fact the initial state lacks produce no
-/// operator, so their costs are never looked up.
+/// operator, so their costs are never looked up. [`StaticGuards`] skips most of
+/// their bindings.
 ///
 /// # Errors
 ///
@@ -332,11 +427,14 @@ fn ground_action(
     let precondition = combined_precondition(action);
     let cost = ActionCost::of(action)?;
 
-    for bindings in &generate_bindings(&params, vocab.objects, vocab.types) {
+    check_formula(&precondition, &params, vocab)?;
+    let guards = StaticGuards::new(&precondition, &params, statics);
+    let admits = |partial: &[Binding]| guards.admit(partial);
+    visit_bindings(&params, vocab.objects, vocab.types, admits, |bindings| {
         let mut dnf = walk_goal_description(&precondition, bindings, vocab)?;
         dnf.retain(|literals| statics.admits(literals));
         if dnf.is_empty() {
-            continue;
+            return Ok(());
         }
 
         let cost = cost.ground(bindings, values, &action_name)?;
@@ -355,6 +453,35 @@ fn ground_action(
                 cost,
             });
         }
+
+        Ok(())
+    })
+}
+
+/// Walks `precondition` under the first binding of `params`, only to find its errors.
+///
+/// Whether a formula is malformed does not depend on the binding. This reports it even if
+/// [`StaticGuards`] skips every binding. Parameters without objects have no binding, so
+/// nothing is checked.
+///
+/// # Errors
+///
+/// Returns the errors of [`walk_goal_description`].
+fn check_formula(
+    precondition: &GoalDescription,
+    params: &[(String, String)],
+    vocab: &Vocabulary<'_>,
+) -> Result<(), MiniplanError> {
+    let first: Option<Vec<Binding>> = params
+        .iter()
+        .map(|(name, sort)| {
+            let object = *objects_of_type(vocab.objects, sort, vocab.types).first()?;
+            Some((name.clone(), object.to_owned()))
+        })
+        .collect();
+
+    if let Some(bindings) = first {
+        walk_goal_description(precondition, &bindings, vocab)?;
     }
 
     Ok(())
@@ -385,4 +512,96 @@ pub(crate) fn operator_name(action_name: &str, bindings: &[Binding]) -> String {
 
     let args: Vec<&str> = bindings.iter().map(|(_, v)| v.as_str()).collect();
     format!("{}({})", action_name, args.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::ground::types::generate_bindings;
+    use crate::pddl_io::load_combined_str;
+
+    /// A problem over the objects `a` to `d` with the static predicate `edge`, the fluent
+    /// `at`, and one action `go` with `precondition`.
+    fn load(precondition: &str) -> (Domain, Problem) {
+        let source = format!(
+            "(define (domain d) (:requirements :strips :negative-preconditions
+                 :disjunctive-preconditions)
+               (:predicates (edge ?x ?y) (at ?x))
+               (:action go :parameters (?x ?y ?z)
+                 :precondition {precondition}
+                 :effect (and (at ?z) (not (at ?x)))))
+             (define (problem p) (:domain d) (:objects a b c d)
+               (:init (at a) (edge a b) (edge b c) (edge c d) (edge d b))
+               (:goal (at d)))"
+        );
+
+        load_combined_str(&source).expect("source parses")
+    }
+
+    /// The names of the operators that the full product of bindings yields once
+    /// [`Statics::admits`] has filtered it: the oracle for the guards.
+    fn filtered_product(domain: &Domain, problem: &Problem) -> Vec<String> {
+        let types = extract_types(domain);
+        let objects = extract_objects(domain, problem);
+        let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types);
+        let rules = collect_derived(domain).expect("no derived predicates");
+        let (_, init) = initial_facts(problem, &vocab, &rules).expect("initial facts are valid");
+        let statics = Statics {
+            fluent: derived::extract_fluent_names(domain),
+            init: &init,
+        };
+        let Some(StructureDef::Action(action)) = domain.structure().iter().next() else {
+            panic!("the domain has one action");
+        };
+        let precondition = combined_precondition(action);
+        let params = ["?x", "?y", "?z"].map(|name| (name.to_owned(), "object".to_owned()));
+
+        let mut names = Vec::new();
+        for bindings in generate_bindings(&params, &objects, &types) {
+            let dnf = walk_goal_description(&precondition, &bindings, &vocab).expect("walks");
+            for _ in dnf.iter().filter(|literals| statics.admits(literals)) {
+                names.push(operator_name("go", &bindings));
+            }
+        }
+
+        names
+    }
+
+    /// The guards change neither which operators exist nor their order, whether the static
+    /// atoms are conjuncts, repeat a variable or sit in a disjunction.
+    #[test]
+    fn guards_keep_the_operators_and_their_order() {
+        for precondition in [
+            "(and (at ?x) (edge ?x ?y) (edge ?y ?z))",
+            "(and (at ?x) (and (edge ?z ?x)) (not (edge ?x ?y)))",
+            "(and (at ?x) (edge ?y ?y))",
+            "(and (edge ?x ?z) (or (edge ?x ?y) (edge ?y ?x) (at ?y)))",
+            "(at ?x)",
+        ] {
+            let (domain, problem) = load(precondition);
+            let task = ground(&domain, &problem).expect("task grounds");
+            let names: Vec<String> = task.operators.iter().map(|op| op.name.clone()).collect();
+
+            assert_eq!(names, filtered_product(&domain, &problem), "{precondition}");
+        }
+    }
+
+    /// A malformed atom is an error even if the static atoms rule out every binding.
+    #[test]
+    fn malformed_atoms_fail_when_no_binding_is_admitted() {
+        for (atom, expected) in [
+            ("(missing ?x)", "undeclared predicate `missing`"),
+            ("(at ?x ?y)", "`at` takes 1 arguments, not 2"),
+            ("(edge ?x ?w)", "unbound variable `?w`"),
+        ] {
+            let (domain, problem) = load(&format!("(and (edge ?x ?x) {atom})"));
+            let Err(MiniplanError::Ground(message)) = ground(&domain, &problem) else {
+                panic!("{atom} should be rejected");
+            };
+
+            assert!(message.contains(expected), "{atom}: {message}");
+        }
+    }
 }

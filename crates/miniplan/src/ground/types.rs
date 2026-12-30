@@ -116,6 +116,63 @@ pub(super) fn generate_bindings(
     }
 }
 
+/// Visits the assignments of objects to the typed `params` that `admits` accepts, in the
+/// order of [`generate_bindings`].
+///
+/// `admits` sees each partial binding right after its last parameter is bound. If it
+/// returns `false`, no binding that starts this way is visited.
+///
+/// # Errors
+///
+/// Stops at the first error of `visit` and returns it.
+pub(super) fn visit_bindings<E>(
+    params: &[(String, String)],
+    objects: &[Object],
+    types: &TypeHierarchy,
+    admits: impl Fn(&[Binding]) -> bool,
+    mut visit: impl FnMut(&[Binding]) -> Result<(), E>,
+) -> Result<(), E> {
+    let candidates: Vec<Vec<&str>> = params
+        .iter()
+        .map(|(_, sort)| objects_of_type(objects, sort, types))
+        .collect();
+    let mut binding = Vec::with_capacity(params.len());
+
+    extend_binding(params, &candidates, &mut binding, &admits, &mut visit)
+}
+
+/// Binds the first unbound parameter to each of its `candidates` in turn, then the rest.
+///
+/// `binding` holds the parameters bound so far and is unchanged on success. The recursion
+/// is as deep as the action has parameters.
+///
+/// # Errors
+///
+/// Returns the first error of `visit`.
+fn extend_binding<E>(
+    params: &[(String, String)],
+    candidates: &[Vec<&str>],
+    binding: &mut Vec<Binding>,
+    admits: &impl Fn(&[Binding]) -> bool,
+    visit: &mut impl FnMut(&[Binding]) -> Result<(), E>,
+) -> Result<(), E> {
+    let position = binding.len();
+    let Some((name, _)) = params.get(position) else {
+        return visit(binding);
+    };
+
+    for object in &candidates[position] {
+        binding.push((name.clone(), (*object).to_owned()));
+        if admits(binding) {
+            extend_binding(params, candidates, binding, admits, visit)?;
+        }
+
+        binding.pop();
+    }
+
+    Ok(())
+}
+
 /// Advances `indices` to the next combination, like an odometer whose digit
 /// `i` counts up to `limits[i]` (exclusive) with the last digit fastest.
 ///
