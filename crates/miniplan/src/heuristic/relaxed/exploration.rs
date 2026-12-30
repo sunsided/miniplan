@@ -173,7 +173,9 @@ struct Exploration<'r> {
     progress: Vec<Progress>,
     /// Reached facts as `(cost, fact)`, cheapest first. A fact has an outdated entry for each
     /// higher cost it had before. Costs are stored as bits, which order like the values
-    /// because no cost is negative or NaN.
+    /// because no cost is negative or NaN: each one is a sum or maximum of `0.0` and `u32`
+    /// operator costs. A sum that overflows is infinite, and [`Exploration::reach`] does not
+    /// queue it.
     queue: BinaryHeap<Reverse<(u64, usize)>>,
     /// Costs and achievers so far.
     result: RpgResult,
