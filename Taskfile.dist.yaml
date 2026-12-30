@@ -60,6 +60,11 @@ tasks:
       # A nested `task` process inherits env; `task: test` would not.
       - task test
 
+  test:proof:
+    desc: Check proofs for random tasks with VeriPB (cargo install veripb; VERIPB names another binary)
+    cmds:
+      - cargo test -p miniplan --lib proof -- --ignored
+
   fmt:
     desc: Format all Rust sources
     aliases: [fmt:fix]

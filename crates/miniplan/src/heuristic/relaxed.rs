@@ -161,9 +161,14 @@ pub(crate) fn rpg_add_fact_costs(task: &Task, state: &State) -> Vec<f64> {
 /// consistent estimate of the cost from `state` to a state containing them,
 /// which the bidirectional planners use as their backward heuristic.
 pub(crate) fn rpg_fact_costs(task: &Task, state: &State) -> Vec<f64> {
-    RelaxedTask::new(task)
-        .explore(state, Aggregate::Max)
-        .fact_cost
+    rpg_max_fact_costs(task)(state)
+}
+
+/// [`rpg_fact_costs`] for many states: indexes the operators of `task` once.
+pub(crate) fn rpg_max_fact_costs(task: &Task) -> impl Fn(&State) -> Vec<f64> + '_ {
+    let relaxed = RelaxedTask::new(task);
+
+    move |state| relaxed.explore(state, Aggregate::Max).fact_cost
 }
 
 /// Cost of a relaxed plan for the positive goal, extracted backwards from the

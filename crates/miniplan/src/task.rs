@@ -286,7 +286,7 @@ pub struct TaskMeta {
 /// A fully grounded planning task.
 ///
 /// Contains all facts, operators, the initial state, and the goal specification.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Task {
     /// Every fact the initial state, the goal or some operator mentions. Any other
     /// fact can never become true, and [`Task::fact_id`] returns `None` for it.
