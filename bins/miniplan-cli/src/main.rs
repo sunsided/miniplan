@@ -1,17 +1,18 @@
 //! Command-line front end for the miniplan PDDL planner.
 //!
 //! Parses the arguments with clap, then dispatches to one subcommand: `solve` runs a planner
-//! and writes the plan, `check` only parses and grounds, `list-planners` prints the registry,
-//! and `tui` starts the interactive terminal UI.
+//! and writes the plan, `check` only parses and grounds, `validate` checks a plan file,
+//! `list-planners` prints the registry, and `tui` starts the interactive terminal UI.
 //!
 //! `solve` exits with code 0 when a plan was found, 1 when the problem is unsolvable, 2 when
 //! a search limit was hit, 3 for an unknown outcome and 4 when an incomplete search (such as
-//! `lifted-iw`) gave up without a plan. Every subcommand exits with [`EXIT_ERROR`] on an
+//! `lifted-iw`) gave up without a plan. `validate` exits with 0 for a valid plan and 1 for an
+//! invalid one. Every subcommand exits with [`EXIT_ERROR`] on an
 //! error, such as an unreadable file or an unknown flag.
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use miniplan::ground::ground;
-use miniplan::pddl_io::load_files_named;
+use miniplan::pddl_io::{Domain, Problem, load_files_named};
 use miniplan::search::{
     PlannerChoice, PlannerConfig, PlannerKind, SearchLimits, SearchOutcome, SearchStats, Solver,
 };
@@ -27,6 +28,7 @@ use miniplan::search::{
 mod duration;
 mod plan_writer;
 mod tui;
+mod validate;
 
 use plan_writer::{OutputFormat, write_plan};
 
@@ -57,6 +59,24 @@ enum Command {
         /// Input PDDL file(s)
         #[arg(required = true)]
         input: Vec<PathBuf>,
+
+        /// Domain name to select (when input contains multiple domains)
+        #[arg(long)]
+        domain: Option<String>,
+
+        /// Problem name to select (when input contains multiple problems)
+        #[arg(long)]
+        problem: Option<String>,
+    },
+    /// Check a plan file against a PDDL problem with an independent validator
+    Validate {
+        /// Input PDDL file(s) — one combined, or domain + problem
+        #[arg(required = true)]
+        input: Vec<PathBuf>,
+
+        /// Plan file, one `(name arg1 arg2)` per line, as `solve --format ipc` writes it
+        #[arg(long)]
+        plan: PathBuf,
 
         /// Domain name to select (when input contains multiple domains)
         #[arg(long)]
@@ -127,6 +147,10 @@ struct SolveArgs {
     /// Print search statistics to stderr
     #[arg(long)]
     stats: bool,
+
+    /// Check the plan and its cost with an independent validator before writing it
+    #[arg(long)]
+    validate: bool,
 }
 
 /// Parses the command line, sets up logging and runs the chosen subcommand.
@@ -170,6 +194,12 @@ fn run(command: Command) -> Result<()> {
             domain,
             problem,
         } => cmd_check(&input, domain.as_deref(), problem.as_deref()),
+        Command::Validate {
+            input,
+            plan,
+            domain,
+            problem,
+        } => cmd_validate(&input, &plan, domain.as_deref(), problem.as_deref()),
         Command::ListPlanners => {
             cmd_list_planners();
             Ok(())
@@ -228,7 +258,7 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
         .solve_pddl(&domain, &problem, &choice, &limits)
         .context("Failed to ground, lift or search the task")?;
 
-    report_outcome(outcome, args)
+    report_outcome(outcome, args, &domain, &problem)
 }
 
 /// The planner options `-O` accepts. The built-in planner factories read exactly these:
@@ -290,10 +320,20 @@ fn parse_option(option: &str) -> Result<(&str, &str)> {
 ///
 /// # Errors
 ///
-/// Returns an error only when a found plan cannot be written; otherwise it never returns.
-fn report_outcome(outcome: SearchOutcome, args: &SolveArgs) -> Result<()> {
+/// Returns an error only when a found plan cannot be written or fails `--validate`; otherwise
+/// it never returns.
+fn report_outcome(
+    outcome: SearchOutcome,
+    args: &SolveArgs,
+    domain: &Domain,
+    problem: &Problem,
+) -> Result<()> {
     match outcome {
         SearchOutcome::Plan(plan, stats) => {
+            if args.validate {
+                validate::check_found_plan(domain, problem, &plan)?;
+            }
+
             write_plan(&plan, &args.format, &args.output)?;
             if args.stats {
                 print_full_stats(&stats);
@@ -374,6 +414,28 @@ fn cmd_check(
     println!("  Objects: {}", task.objects.len());
     println!("  Domain: {}", task.metadata.domain_name);
     println!("  Problem: {}", task.metadata.problem_name);
+
+    Ok(())
+}
+
+/// Runs the `validate` subcommand: loads the task, checks the plan file and prints the verdict.
+///
+/// Exits the process with code 1 when the plan is invalid.
+///
+/// # Errors
+///
+/// Returns an error when the files cannot be loaded or the plan cannot be judged.
+fn cmd_validate(
+    inputs: &[PathBuf],
+    plan: &Path,
+    domain_name: Option<&str>,
+    problem_name: Option<&str>,
+) -> Result<()> {
+    let (domain, problem) =
+        load_files_named(inputs, domain_name, problem_name).context("Failed to load PDDL files")?;
+    if !validate::validate_file(&domain, &problem, plan)? {
+        process::exit(1);
+    }
 
     Ok(())
 }

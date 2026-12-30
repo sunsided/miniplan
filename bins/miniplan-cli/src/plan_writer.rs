@@ -61,7 +61,7 @@ pub fn write_plan(plan: &Plan, format: &OutputFormat, output: &str) -> Result<()
 fn render_plan(plan: &Plan, format: &OutputFormat) -> Result<String> {
     match format {
         OutputFormat::Plain => Ok(plan.to_string()),
-        OutputFormat::Ipc => Ok(with_ipc_steps(plan).to_string()),
+        OutputFormat::Ipc => Ok(ipc_text(plan)),
         OutputFormat::Json => {
             let steps: Vec<&str> = plan.steps.iter().map(|s| s.op_name.as_str()).collect();
             let mut json = serde_json::json!({
@@ -79,14 +79,14 @@ fn render_plan(plan: &Plan, format: &OutputFormat) -> Result<String> {
     }
 }
 
-/// A copy of `plan` whose steps read `name arg1 arg2` instead of `name(arg1,arg2)`.
-fn with_ipc_steps(plan: &Plan) -> Plan {
+/// `plan` as text whose steps read `(name arg1 arg2)` instead of `(name(arg1,arg2))`.
+pub fn ipc_text(plan: &Plan) -> String {
     let mut plan = plan.clone();
     for step in &mut plan.steps {
         step.op_name = step.op_name.replace(['(', ','], " ").replace(')', "");
     }
 
-    plan
+    plan.to_string()
 }
 
 #[cfg(test)]

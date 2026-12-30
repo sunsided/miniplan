@@ -22,6 +22,8 @@ use miniplan::search::{
 use miniplan::task::{State, Task};
 use proptest::prelude::*;
 
+use crate::validation::validate;
+
 /// Largest number of graph nodes a generated case uses.
 const MAX_NODES: usize = 7;
 
@@ -376,7 +378,8 @@ proptest! {
             prop_assert_eq!(plan.is_some(), oracle.is_some(), "{} solvability", planner.name());
 
             if let (Some(plan), Some(cheapest)) = (plan, oracle) {
-                prop_assert!(plan_reaches_goal(&task, &plan), "{} plan invalid", planner.name());
+                let verdict = validate(&domain, &problem, &plan);
+                prop_assert_eq!(verdict, Ok(()), "{} plan invalid", planner.name());
                 #[expect(clippy::cast_precision_loss, reason = "generated costs are tiny")]
                 let cheapest = cheapest as f64;
                 if optimal {
