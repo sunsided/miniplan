@@ -17,7 +17,8 @@ use crate::task::{State, Task};
 struct AstarNode {
     /// `g + h`: path cost so far plus the heuristic estimate to the goal.
     f_score: HValue,
-    /// Path cost from the initial state to [`AstarNode::state`].
+    /// Cost of the path that opened this node. A cheaper path to [`AstarNode::state`] may
+    /// have been found since; the node is then skipped.
     g_score: f64,
     /// The state this node stands for.
     state: State,
