@@ -93,6 +93,12 @@ const GRIPPER_PLAIN_PLAN: &str = "; cost = 7\n; length = 7\n\
     (move(roomb,rooma))\n(pick(ball2,rooma,left))\n(move(rooma,roomb))\n\
     (drop(ball2,roomb,left))\n";
 
+/// [`GRIPPER_PLAIN_PLAN`] in the IPC format.
+const GRIPPER_IPC_PLAN: &str = "; cost = 7\n; length = 7\n\
+    (pick ball1 rooma left)\n(move rooma roomb)\n(drop ball1 roomb left)\n\
+    (move roomb rooma)\n(pick ball2 rooma left)\n(move rooma roomb)\n\
+    (drop ball2 roomb left)\n";
+
 /// A domain and problem in one file whose goal no action can reach.
 const UNSOLVABLE_PDDL: &str = r"
 (define (domain stuck)
@@ -145,13 +151,13 @@ fn solve_prints_plain_plan() {
     assert_eq!(stdout(&output), GRIPPER_PLAIN_PLAN);
 }
 
-/// `--format ipc` currently prints the same text as plain.
+/// `--format ipc` separates the arguments of each step by spaces.
 #[test]
 fn solve_ipc_format() {
     let output = run(&["solve", &example("gripper-small.pddl"), "--format", "ipc"]);
 
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(stdout(&output), GRIPPER_PLAIN_PLAN);
+    assert_eq!(stdout(&output), GRIPPER_IPC_PLAN);
 }
 
 /// `--format json` prints a JSON object with cost, length and steps.
@@ -167,12 +173,12 @@ fn solve_json_format() {
     assert_eq!(json["steps"].as_array().map(Vec::len), Some(7));
 }
 
-/// An unknown `--format` is a usage error (exit code 2) that lists the valid formats.
+/// An unknown `--format` is a usage error (exit code 5) that lists the valid formats.
 #[test]
 fn solve_rejects_unknown_format() {
     let output = run(&["solve", &example("gripper-small.pddl"), "--format", "bogus"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr(&output).contains("[possible values: plain, ipc, json]"));
 }
 
@@ -205,7 +211,7 @@ fn solve_reports_unwritable_output() {
         path.to_str().unwrap(),
     ]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr(&output).contains("Failed to write plan file"));
 }
 
@@ -324,7 +330,7 @@ fn solve_rejects_unknown_planner() {
     let output = run(&["solve", &example("gripper-small.pddl"), "-p", "nope"]);
 
     let stderr = stderr(&output);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr.contains("unknown planner: nope"), "{stderr}");
     assert!(stderr.contains("astar"), "{stderr}");
 }
@@ -335,7 +341,7 @@ fn solve_rejects_unknown_heuristic() {
     let output = run(&["solve", &example("gripper-small.pddl"), "-H", "nope"]);
 
     let stderr = stderr(&output);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr.contains("invalid heuristic name: nope"), "{stderr}");
 }
 
@@ -344,8 +350,39 @@ fn solve_rejects_unknown_heuristic() {
 fn solve_reports_unreadable_file() {
     let output = run(&["solve", "/nonexistent/miniplan/input.pddl"]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr(&output).contains("Failed to load PDDL files"));
+}
+
+/// A usage error does not share the exit code of a search limit, and `--help` succeeds.
+#[test]
+fn usage_errors_exit_5() {
+    assert_eq!(run(&["solve", "--bogus"]).status.code(), Some(5));
+    assert_eq!(run(&["solve", "--help"]).status.code(), Some(0));
+}
+
+/// The time budget covers grounding: 40^5 bindings cannot be grounded in 200 ms.
+#[test]
+fn solve_timeout_covers_grounding() {
+    let objects: Vec<String> = (0..40).map(|i| format!("o{i}")).collect();
+    let objects = objects.join(" ");
+    let path = temp_path("wide.pddl");
+    std::fs::write(
+        &path,
+        format!(
+            "(define (domain d) (:requirements :strips) (:predicates (p ?x) (done))
+               (:action go :parameters (?a ?b ?c ?d ?e) :precondition ()
+                 :effect (and (done) (p ?a))))
+             (define (problem q) (:domain d) (:objects {objects}) (:init) (:goal (done)))"
+        ),
+    )
+    .unwrap();
+
+    let output = run(&["solve", path.to_str().unwrap(), "-t", "200ms"]);
+
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("Search limit reached."));
 }
 
 /// `check` grounds a single-problem file and prints the task size and names.
@@ -370,7 +407,7 @@ fn check_rejects_unknown_problem() {
     let output = run(&["check", &example("air-cargo.pddl"), "--problem", "nope"]);
 
     let stderr = stderr(&output);
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(5));
     assert!(stderr.contains("problem 'nope' not found"), "{stderr}");
     assert!(stderr.contains("air-cargo-p2"), "{stderr}");
 }

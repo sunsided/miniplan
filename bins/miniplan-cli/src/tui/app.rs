@@ -14,9 +14,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use miniplan::ground::ground;
-use miniplan::lifted::lift;
-use miniplan::pddl_io::PddlBundle;
+use miniplan::pddl_io::{Domain, PddlBundle, Problem};
 use miniplan::plan::Plan;
 use miniplan::search::{
     PlannerChoice, PlannerConfig, PlannerKind, Registry, SearchLimits, SearchOutcome, Solver,
@@ -25,7 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::{ListState, ScrollbarState};
 
 use crate::plan_writer::OutputFormat;
-use crate::tui::solver::{SolveInput, SolverEvent, spawn_solver};
+use crate::tui::solver::{SolverEvent, spawn_solver};
 
 mod keys;
 mod mouse;
@@ -57,7 +55,7 @@ pub enum InputField {
     MaxNodes,
     /// Resident memory limit in MiB as an unsigned integer; empty means none.
     MaxMemory,
-    /// Where `w` writes the plan; `-` means stdout.
+    /// The file `w` writes the plan to.
     OutputPath,
 }
 
@@ -223,7 +221,7 @@ pub struct App {
     pub max_memory_input: String,
     /// Format `w` writes the plan in.
     pub output_format: OutputFormat,
-    /// Raw text of the output path field; `-` means stdout.
+    /// Raw text of the output path field. Stdout (`-`) is refused: the UI draws there.
     pub output_path: String,
     /// `false` for blind planners, which ignore heuristics; hides the heuristic row.
     pub heuristic_enabled: bool,
@@ -250,8 +248,6 @@ pub struct App {
     /// Scrollbar of the modal.
     pub modal_scroll_state: ScrollbarState,
 
-    /// Last grounding or planner error; set but not currently displayed.
-    pub error: Option<String>,
     /// Short message shown in the middle of the screen for two seconds.
     pub flash_error: Option<String>,
     /// When `flash_error` was set; used to expire it.
@@ -326,7 +322,7 @@ impl App {
             max_nodes_input: String::new(),
             max_memory_input: String::new(),
             output_format: OutputFormat::Plain,
-            output_path: "-".to_string(),
+            output_path: "plan.txt".to_string(),
             heuristic_enabled: true,
 
             solving_state: SolvingState::Idle,
@@ -341,7 +337,6 @@ impl App {
             modal_list_state: ListState::default(),
             modal_scroll_state: ScrollbarState::default(),
 
-            error: None,
             flash_error: None,
             flash_error_time: None,
 
@@ -488,12 +483,11 @@ impl App {
         self.heuristic_enabled = !BLIND_PLANNERS.contains(&planner_name.as_str());
     }
 
-    /// Grounds or lifts the selected problem and starts a background search with the current
-    /// settings.
+    /// Starts solving the selected problem in the background with the current settings.
     ///
-    /// Invalid input (no problem, grounding or lifting failure, bad planner, timeout or node
-    /// budget) aborts with a flash message or [`App::error`] and leaves the previous result
-    /// in place. Does nothing while a search runs: a search cannot be stopped, so starting
+    /// Invalid input (no problem, bad planner, timeout or node budget) aborts with a flash
+    /// message and leaves the previous result in place. A problem that cannot be grounded or
+    /// lifted ends in [`App::outcome`] like a failed search. Does nothing while a search runs: a search cannot be stopped, so starting
     /// another would leave the first one running in the background.
     fn start_solving(&mut self) {
         if self.solving_state == SolvingState::Running {
@@ -511,23 +505,23 @@ impl App {
         let Some(choice) = self.planner_choice() else {
             return;
         };
-        let Some(task) = self.prepare_selected(choice.kind.is_lifted()) else {
+        let Some((domain, problem)) = self.selected_pair() else {
             return;
         };
         let Some(limits) = self.search_limits() else {
             return;
         };
 
-        self.rx = Some(spawn_solver(task, choice, limits));
+        self.rx = Some(spawn_solver(domain, problem, choice, limits));
         self.outcome = None;
         self.solved_plan = None;
         self.plan_scroll_offset = 0;
         self.solving_state = SolvingState::Running;
     }
 
-    /// Lifts (for a lifted planner) or grounds the selected domain and problem, or reports
-    /// why it cannot.
-    fn prepare_selected(&mut self, lifted: bool) -> Option<SolveInput> {
+    /// Copies of the selected domain and problem, or `None` with a flash message when there is
+    /// no problem to solve.
+    fn selected_pair(&mut self) -> Option<(Domain, Problem)> {
         let selection = (!self.problem_blocked)
             .then(|| {
                 self.problem_state
@@ -543,23 +537,7 @@ impl App {
         let (_, domain) = &self.bundle.domains[domain_bundle_idx];
         let (_, problem) = &self.bundle.problems[prob_idx];
 
-        let prepared = if lifted {
-            lift(domain, problem)
-                .map(SolveInput::Lifted)
-                .map_err(|e| format!("Lifting failed: {e}"))
-        } else {
-            ground(domain, problem)
-                .map(SolveInput::Grounded)
-                .map_err(|e| format!("Grounding failed: {e}"))
-        };
-
-        match prepared {
-            Ok(input) => Some(input),
-            Err(message) => {
-                self.error = Some(message);
-                None
-            }
-        }
+        Some((domain.clone(), problem.clone()))
     }
 
     /// Builds the planner selection, passing the heuristic only when it is enabled.
@@ -567,7 +545,7 @@ impl App {
         let kind: PlannerKind = match self.planners[self.selected_planner].name.parse() {
             Ok(k) => k,
             Err(e) => {
-                self.error = Some(format!("Invalid planner: {e}"));
+                self.set_flash_error(format!("Invalid planner: {e}"));
                 return None;
             }
         };
@@ -621,7 +599,6 @@ impl App {
         self.outcome = None;
         self.solved_plan = None;
         self.solving_state = SolvingState::Idle;
-        self.error = None;
         self.plan_scroll_offset = 0;
     }
 
@@ -642,7 +619,6 @@ impl App {
         self.outcome = None;
         self.solved_plan = None;
         self.solving_state = SolvingState::Idle;
-        self.error = None;
         self.flash_error = None;
         self.flash_error_time = None;
         self.abandon_search();
@@ -729,7 +705,7 @@ mod tests {
 
     use super::*;
     use crate::tui::events::AppEvent;
-    use crate::tui::test_support::{bundle, gripper_app, wait_for_solve};
+    use crate::tui::test_support::{bundle, draw, gripper_app, wait_for_solve};
 
     /// Name of the problem selected in `app`'s problem list.
     fn selected_problem(app: &App) -> String {
@@ -759,7 +735,7 @@ mod tests {
         assert_eq!(app.planners[app.selected_planner].name, "astar");
         assert_eq!(app.heuristics[app.selected_heuristic].name, "hff");
         assert_eq!(app.timeout_input, "300s");
-        assert_eq!(app.output_path, "-");
+        assert_eq!(app.output_path, "plan.txt");
         assert!(app.heuristic_enabled);
         assert!(app.can_solve());
     }
@@ -972,17 +948,30 @@ mod tests {
         assert!(bfs.config.opts.is_empty());
     }
 
-    /// A planner entry that is not a known planner kind is reported in [`App::error`].
+    /// A planner entry that is not a known planner kind is reported in the flash line.
     #[test]
-    fn unknown_planner_sets_error() {
+    fn unknown_planner_flashes() {
         let mut app = gripper_app();
         app.planners[app.selected_planner].name = "nope".to_owned();
 
         app.start_solving();
 
         assert_eq!(app.solving_state, SolvingState::Idle);
-        let error = app.error.expect("error is set");
-        assert!(error.starts_with("Invalid planner: "), "{error}");
+        let flash = app.flash_error.expect("flash is set");
+        assert!(flash.starts_with("Invalid planner: "), "{flash}");
+    }
+
+    /// Regression: a problem that cannot be grounded showed no error at all.
+    #[test]
+    fn unsupported_problem_shows_its_error() {
+        let mut app = App::new(bundle(&["zombies-survivors.pddl"]));
+
+        app.start_solving();
+        wait_for_solve(&mut app);
+
+        assert_eq!(app.solving_state, SolvingState::Failed);
+        let frame = draw(&mut app, 120, 40);
+        assert!(frame.contains("numeric comparison"), "{frame}");
     }
 
     /// A failed search ends in [`SolvingState::Failed`] and keeps the message.

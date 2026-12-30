@@ -29,22 +29,22 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
 - **PDDL 3.x parsing** via [pddl-rs](https://github.com/sunsided/pddl-rs)
 - **Grounding** to a compact bitset-based internal representation
 - **Planners**:
-  - `bfs` — blind breadth-first search (optimal)
-  - `astar` — A* with pluggable heuristics (optimal)
+  - `bfs` — blind breadth-first search (fewest steps; ignores action costs)
+  - `astar` — A* with pluggable heuristics (optimal with `hmax` or `zero`; the default `hff` may miss the cheapest plan)
   - `gbfs` — greedy best-first search (fast, non-optimal)
   - `bidij` — bidirectional Dijkstra (cost-aware, optimal)
-  - `bibfs-uc` — bidirectional BFS (uniform-cost, optimal)
+  - `bibfs-uc` — bidirectional BFS (fewest steps; ignores action costs)
   - `nbs` — Near-Optimal Bidirectional Search (heuristic-guided, non-optimal with HFF)
   - `bae` — Bidirectional A* with Error / BAE* (heuristic-guided, non-optimal with HFF)
   - `pop` — partial-order causal-link planner (plan-space search, non-optimal); reports the ordering constraints the plan needs, not only a sequence. Rejects conditional effects
 - **Lifted planners** (no grounding; STRIPS with typing, constants, negative preconditions, equality, disjunction and constant action costs; reject quantified preconditions, conditional effects, derived predicates and costs from numeric fluents):
   - `lifted-bfs` — breadth-first search (fewest steps)
   - `lifted-gbfs` — greedy best-first search with a lifted heuristic
-  - `lifted-astar` — A* (optimal with `hmax`, `zero` or `blind`)
+  - `lifted-astar` — A* (optimal with `hmax` or `zero`)
   - `lifted-iw`, `lifted-siw` — iterated and serialized width (incomplete; exit code 4 when they give up)
   - `lifted-bfws` — best-first width search BFWS(f5)
 - **Bidirectional heuristic search**: `bidij`, `bibfs-uc`, `nbs` (NBS), `bae` (BAE*)
-- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind`, for grounded and lifted planners
+- **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind` (admissible only if every action costs at least 1), `zero`, for grounded and lifted planners
 - **Output formats**: plain, IPC, JSON
 - **Search limits**: time budget, node budget, memory limit
 - **Structured logging** via `tracing`
@@ -56,7 +56,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
 
 ```toml
 [dependencies]
-miniplan = "0.2"
+miniplan = "0.5"
 ```
 
 ### CLI
@@ -118,29 +118,30 @@ List available planners and heuristics:
 ```text
 $ miniplan list-planners
 Available planners:
-  bfs          Breadth-first search
   astar        A* search with pluggable heuristic
-  gbfs         Greedy best-first search
+  bae          Bidirectional A* with Error (BAE*, Sadhukhan 2013)
+  bfs          Breadth-first search
   bibfs-uc     Bidirectional BFS (uniform-cost, not cost-aware)
   bidij        Bidirectional Dijkstra (cost-aware)
-  nbs        Near-Optimal Bidirectional Search (Chen et al. 2017)
-  bae        Bidirectional A* with Error (BAE*, Sadhukhan 2013)
-  pop        Partial-order causal-link planner (plan-space search)
+  gbfs         Greedy best-first search
+  nbs          Near-Optimal Bidirectional Search (Chen et al. 2017)
+  pop          Partial-order causal-link planner (plan-space search)
 
 Available lifted planners (no grounding):
-  lifted-bfs   Lifted breadth-first search (no grounding)
-  lifted-gbfs  Lifted greedy best-first search (no grounding)
   lifted-astar Lifted A* search (no grounding)
+  lifted-bfs   Lifted breadth-first search (no grounding)
+  lifted-bfws  Lifted best-first width search BFWS(f5) (no grounding)
+  lifted-gbfs  Lifted greedy best-first search (no grounding)
   lifted-iw    Lifted iterated width IW(k) (incomplete, no grounding)
   lifted-siw   Lifted serialized IW (incomplete, no grounding)
-  lifted-bfws  Lifted best-first width search BFWS(f5) (no grounding)
 
 Available heuristics:
-  goal-count
-  hff
   blind
+  goal-count
   hadd
   hmax
+  hff
+  zero
 ```
 
 ## CLI Reference
@@ -161,11 +162,11 @@ Available heuristics:
 | `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
-| `-t, --timeout` | — | Time budget (e.g. `30s`, `2m`) |
+| `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`) |
 | `--max-nodes` | — | Maximum nodes to expand |
 | `--max-memory` | — | Maximum resident memory of the process during the search, in MiB (checked every 256 expansions; grounding is not covered) |
 | `-o, --output` | `-` | Output file (`-` for stdout) |
-| `--format` | `plain` | Output format (`plain`, `ipc`, `json`); `pop` plans add `; order i < j` lines or a JSON `orderings` list |
+| `--format` | `plain` | Output format: `plain` writes steps as `(move(a,b))`, `ipc` as `(move a b)` for plan validators, `json` an object; `pop` plans add `; order i < j` lines or a JSON `orderings` list |
 | `--stats` | — | Print search statistics to stderr |
 | `--domain` | — | Domain name (when input contains multiple) |
 | `--problem` | — | Problem name (when input contains multiple) |
@@ -180,6 +181,7 @@ Available heuristics:
 | 2 | Search limit reached (time, nodes or memory) |
 | 3 | Unknown outcome |
 | 4 | An incomplete search (`lifted-iw`, `lifted-siw`) gave up without a plan |
+| 5 | Error: bad arguments, unreadable or invalid files, or an unsupported PDDL feature |
 
 ## Library Usage
 
@@ -245,7 +247,8 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 | Quantified preconditions | Partial |
 | Derived predicates (static bodies) | Supported |
 | Numeric fluents | Not yet |
-| Durative actions | Not yet |
+| Durative actions | Rejected, not yet supported |
+| Constraints, timed initial literals, `either` types | Rejected |
 
 ## Examples
 
@@ -364,7 +367,6 @@ crates/miniplan/         Core library
     plan.rs              Plan representation and formatting
     search/              Planner implementations (BFS, A*, GBFS, bidirectional searches, POP, lifted)
     task.rs              Grounded task representation
-    util/                Utilities (bitsets, etc.)
 bins/miniplan-cli/       CLI binary (produces `miniplan`)
 examples/pddl/           Bundled PDDL problems
 Taskfile.dist.yaml       Task definitions

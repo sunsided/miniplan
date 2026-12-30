@@ -1,21 +1,13 @@
-//! Background solver thread for the TUI, so a long search never blocks the event loop.
+//! Background solver thread for the TUI, so neither grounding nor a long search blocks the
+//! event loop.
 
 use std::any::Any;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 
 use miniplan::error::MiniplanError;
-use miniplan::lifted::LiftedTask;
+use miniplan::pddl_io::{Domain, Problem};
 use miniplan::search::{PlannerChoice, SearchLimits, SearchOutcome, Solver};
-use miniplan::task::Task;
-
-/// The task a search runs on: grounded for the grounded planners, lifted for the lifted ones.
-pub enum SolveInput {
-    /// A grounded task, for [`Solver::solve_task`].
-    Grounded(Task),
-    /// A lifted task, for [`Solver::solve_lifted_task`].
-    Lifted(LiftedTask),
-}
 
 /// A message from the solver thread to the UI.
 pub enum SolverEvent {
@@ -23,23 +15,21 @@ pub enum SolverEvent {
     Done(Result<SearchOutcome, MiniplanError>),
 }
 
-/// Starts a search for `input` on a new thread and returns the channel its result arrives on.
+/// Prepares and solves `problem` on a new thread and returns the channel its result arrives
+/// on.
 ///
 /// Exactly one [`SolverEvent::Done`] is sent. Dropping the receiver cancels nothing: the
 /// thread runs to completion and its send fails silently.
 pub fn spawn_solver(
-    input: SolveInput,
+    domain: Domain,
+    problem: Problem,
     choice: PlannerChoice,
     limits: SearchLimits,
 ) -> Receiver<SolverEvent> {
     let (tx, rx): (Sender<SolverEvent>, Receiver<SolverEvent>) = std::sync::mpsc::channel();
     thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let solver = Solver::new();
-            match &input {
-                SolveInput::Grounded(task) => solver.solve_task(task, &choice, &limits),
-                SolveInput::Lifted(task) => solver.solve_lifted_task(task, &choice, &limits),
-            }
+            Solver::new().solve_pddl(&domain, &problem, &choice, &limits)
         }));
         let outcome = result.unwrap_or_else(|panic| Err(panic_error(panic.as_ref())));
         let _ = tx.send(SolverEvent::Done(outcome));
@@ -65,8 +55,6 @@ fn panic_error(panic: &(dyn Any + Send)) -> MiniplanError {
 mod tests {
     use std::time::Duration;
 
-    use miniplan::ground::ground;
-    use miniplan::lifted::lift;
     use miniplan::search::PlannerKind;
 
     use super::*;
@@ -75,47 +63,33 @@ mod tests {
     /// How long a test waits for the solver thread before failing instead of hanging.
     const RECV_TIMEOUT: Duration = Duration::from_secs(20);
 
-    /// The grounded `gripper-2` task from `gripper-small.pddl`.
-    fn gripper_task() -> Task {
+    /// Spawns a search with `kind` for `gripper-2` from `gripper-small.pddl` and waits for its
+    /// one result.
+    fn solve_in_background(
+        kind: PlannerKind,
+        limits: SearchLimits,
+    ) -> Result<SearchOutcome, MiniplanError> {
         let bundle = bundle(&["gripper-small.pddl"]);
-        ground(&bundle.domains[0].1, &bundle.problems[0].1).expect("gripper grounds")
-    }
-
-    /// Spawns a BFS search for the gripper task with `limits` and waits for its one result.
-    fn solve_in_background(limits: SearchLimits) -> Result<SearchOutcome, MiniplanError> {
-        let input = SolveInput::Grounded(gripper_task());
-        let rx = spawn_solver(input, PlannerChoice::new(PlannerKind::Bfs), limits);
+        let (domain, problem) = (bundle.domains[0].1.clone(), bundle.problems[0].1.clone());
+        let rx = spawn_solver(domain, problem, PlannerChoice::new(kind), limits);
         let SolverEvent::Done(result) = rx.recv_timeout(RECV_TIMEOUT).expect("solver answers");
 
         assert!(rx.recv().is_err(), "the channel closes after one event");
         result
     }
 
-    /// An unlimited search on the background thread sends the optimal seven-step plan.
+    /// A grounded and a lifted search on the background thread send the optimal seven-step
+    /// plan.
     #[test]
     fn spawned_search_sends_plan() {
-        let result = solve_in_background(SearchLimits::default());
+        for kind in [PlannerKind::Bfs, PlannerKind::LiftedBfs] {
+            let result = solve_in_background(kind, SearchLimits::default());
 
-        let Ok(SearchOutcome::Plan(plan, _)) = result else {
-            panic!("expected a plan");
-        };
-        assert_eq!(plan.len(), 7);
-    }
-
-    /// A lifted planner on the background thread solves the lifted gripper task.
-    #[test]
-    fn spawned_lifted_search_sends_plan() {
-        let bundle = bundle(&["gripper-small.pddl"]);
-        let task = lift(&bundle.domains[0].1, &bundle.problems[0].1).expect("gripper lifts");
-        let choice = PlannerChoice::new(PlannerKind::LiftedBfs);
-
-        let rx = spawn_solver(SolveInput::Lifted(task), choice, SearchLimits::default());
-        let SolverEvent::Done(result) = rx.recv_timeout(RECV_TIMEOUT).expect("solver answers");
-
-        let Ok(SearchOutcome::Plan(plan, _)) = result else {
-            panic!("expected a plan, got {result:?}");
-        };
-        assert_eq!(plan.len(), 7);
+            let Ok(SearchOutcome::Plan(plan, _)) = result else {
+                panic!("expected a plan from {kind}, got {result:?}");
+            };
+            assert_eq!(plan.len(), 7, "{kind}");
+        }
     }
 
     /// A node budget of one ends the search with [`SearchOutcome::LimitReached`].
@@ -126,7 +100,7 @@ mod tests {
             ..SearchLimits::default()
         };
 
-        let result = solve_in_background(limits);
+        let result = solve_in_background(PlannerKind::Bfs, limits);
 
         assert!(matches!(result, Ok(SearchOutcome::LimitReached(_))));
     }

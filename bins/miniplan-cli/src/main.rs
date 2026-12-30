@@ -6,12 +6,13 @@
 //!
 //! `solve` exits with code 0 when a plan was found, 1 when the problem is unsolvable, 2 when
 //! a search limit was hit, 3 for an unknown outcome and 4 when an incomplete search (such as
-//! `lifted-iw`) gave up without a plan.
+//! `lifted-iw`) gave up without a plan. Every subcommand exits with [`EXIT_ERROR`] on an
+//! error, such as an unreadable file or an unknown flag.
 
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
-use std::process;
+use std::process::{self, ExitCode};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -28,6 +29,10 @@ mod plan_writer;
 mod tui;
 
 use plan_writer::{OutputFormat, write_plan};
+
+/// Exit code of every failure that is not the outcome of a search. Differs from the outcome
+/// codes, so a script cannot mistake a wrong path for an unsolvable problem.
+const EXIT_ERROR: u8 = 5;
 
 /// Top-level command-line arguments.
 #[derive(Parser)]
@@ -126,15 +131,39 @@ struct SolveArgs {
 
 /// Parses the command line, sets up logging and runs the chosen subcommand.
 ///
+/// Prints any error to stderr and exits with [`EXIT_ERROR`]. `--help` and `--version` arrive
+/// as clap errors, too, but succeed.
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return if error.use_stderr() {
+                ExitCode::from(EXIT_ERROR)
+            } else {
+                ExitCode::SUCCESS
+            };
+        }
+    };
+    init_tracing(cli.verbose);
+
+    match run(cli.command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:?}");
+            ExitCode::from(EXIT_ERROR)
+        }
+    }
+}
+
+/// Runs one subcommand.
+///
 /// # Errors
 ///
 /// Returns the error of the subcommand: loading, grounding, planner selection, search or
 /// writing the plan failed.
-fn main() -> Result<()> {
-    let cli = Cli::parse();
-    init_tracing(cli.verbose);
-
-    match cli.command {
+fn run(command: Command) -> Result<()> {
+    match command {
         Command::Solve(args) => cmd_solve(&args),
         Command::Check {
             input,

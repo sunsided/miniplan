@@ -10,7 +10,8 @@ pub enum OutputFormat {
     /// The plan's `Display` form: `; cost` and `; length` comment lines, then one `(step)`
     /// per line.
     Plain,
-    /// IPC-style output; currently the same text as [`OutputFormat::Plain`].
+    /// The format of the International Planning Competition, which plan validators read: as
+    /// [`OutputFormat::Plain`], but each step is `(name arg1 arg2)`.
     Ipc,
     /// A pretty-printed JSON object with `cost`, `length` and the list of step names, plus
     /// `orderings` (pairs of 0-based step indices) when the plan has a partial order.
@@ -59,7 +60,8 @@ pub fn write_plan(plan: &Plan, format: &OutputFormat, output: &str) -> Result<()
 /// Returns an error when JSON serialization fails.
 fn render_plan(plan: &Plan, format: &OutputFormat) -> Result<String> {
     match format {
-        OutputFormat::Plain | OutputFormat::Ipc => Ok(format!("{plan}")),
+        OutputFormat::Plain => Ok(plan.to_string()),
+        OutputFormat::Ipc => Ok(with_ipc_steps(plan).to_string()),
         OutputFormat::Json => {
             let steps: Vec<&str> = plan.steps.iter().map(|s| s.op_name.as_str()).collect();
             let mut json = serde_json::json!({
@@ -75,6 +77,16 @@ fn render_plan(plan: &Plan, format: &OutputFormat) -> Result<String> {
             serde_json::to_string_pretty(&json).context("Failed to serialize plan to JSON")
         }
     }
+}
+
+/// A copy of `plan` whose steps read `name arg1 arg2` instead of `name(arg1,arg2)`.
+fn with_ipc_steps(plan: &Plan) -> Plan {
+    let mut plan = plan.clone();
+    for step in &mut plan.steps {
+        step.op_name = step.op_name.replace(['(', ','], " ").replace(')', "");
+    }
+
+    plan
 }
 
 #[cfg(test)]
@@ -117,12 +129,14 @@ mod tests {
         assert_eq!(text, "; cost = 2\n; length = 2\n(move(a,b))\n(pick(x,b))\n");
     }
 
-    /// The IPC format currently produces exactly the plain text.
+    /// The IPC format separates a step's name and arguments by spaces.
     #[test]
-    fn ipc_matches_plain() {
-        let text = render_plan(&two_step_plan(), &OutputFormat::Ipc).unwrap();
+    fn ipc_separates_arguments_by_spaces() {
+        let mut plan = two_step_plan();
+        plan.steps[1].op_name = "wait".to_owned();
+        let text = render_plan(&plan, &OutputFormat::Ipc).unwrap();
 
-        assert_eq!(text, "; cost = 2\n; length = 2\n(move(a,b))\n(pick(x,b))\n");
+        assert_eq!(text, "; cost = 2\n; length = 2\n(move a b)\n(wait)\n");
     }
 
     /// The JSON format is a pretty-printed object with cost, length and step names, without a
