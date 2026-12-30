@@ -169,7 +169,10 @@ pub(super) fn implies_all(
 /// Appends "`variable` is true if and only if the sum of `terms` is at least `degree`" to
 /// `out`, one line per direction, with the labels [`only_if`] and [`if_`].
 ///
-/// `degree` must be at most one above the sum of the coefficients.
+/// # Panics
+///
+/// Panics if `degree` is more than one above the sum of the coefficients. No assignment
+/// reaches such a degree, so it is a mistake in the caller.
 pub(super) fn define(
     out: &mut String,
     variable: &str,
@@ -179,7 +182,9 @@ pub(super) fn define(
     let terms: Vec<Term> = terms.into_iter().collect();
     let total: u128 = terms.iter().map(|(coefficient, _)| coefficient).sum();
     // The sum is below `degree` if the negated literals weigh at least this much.
-    let failing = total + 1 - degree;
+    let failing = (total + 1)
+        .checked_sub(degree)
+        .expect("the terms can reach the degree, or miss it by one");
     let negated: Vec<Term> = terms
         .iter()
         .map(|(c, literal)| (*c, not(literal)))
