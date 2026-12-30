@@ -329,6 +329,9 @@ impl<'a> StaticGuards<'a> {
     }
 
     /// Whether the atoms that the last parameter of `partial` completes all hold.
+    ///
+    /// This does not check the atoms that earlier parameters complete. The caller must
+    /// have asked about each shorter prefix of `partial` first, as [`visit_bindings`] does.
     fn admit(&self, partial: &[Binding]) -> bool {
         partial.len().checked_sub(1).is_none_or(|last| {
             self.by_parameter[last]
