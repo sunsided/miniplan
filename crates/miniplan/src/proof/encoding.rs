@@ -5,8 +5,9 @@ use std::fmt::Write;
 
 use crate::proof::invariant::{Barrier, Invariant, Region};
 use crate::proof::writer::{
-    CostDigits, GOAL_FAILS, INIT_FAILS, ONE_OPERATOR, SOME_OPERATOR, STEP_FAILS, Term, Time, all,
-    at_least, define, define_all, frame, not, operator_label, signed, step_cost, units,
+    CostDigits, GOAL_FAILS, INIT_FAILS, ONE_OPERATOR, SOME_OPERATOR, STEP_FAILS, Term, Time,
+    at_least, define, define_all, frame, implies, implies_all, not, operator_label, signed,
+    step_cost, units,
 };
 use crate::task::{CondEffect, Operator, State, Task};
 
@@ -156,7 +157,7 @@ impl OperatorConstraints<'_> {
     /// Writes "`variable` implies all of `literals`".
     fn implies(&mut self, variable: &str, literals: impl IntoIterator<Item = String>) {
         self.label();
-        implies(self.out, variable, literals);
+        implies_all(self.out, variable, literals);
     }
 
     /// Says that `effect` makes its adds true, and its deletes false unless another effect of
@@ -193,24 +194,15 @@ fn literals(positive: &State, negative: &State, time: Time) -> impl Iterator<Ite
     positive.chain(negative.0.ones().map(move |fact| not(&time.fact(fact))))
 }
 
-/// Appends "`variable` implies all of `literals`" to `out`.
-fn implies(out: &mut String, variable: &str, literals: impl IntoIterator<Item = String>) {
-    write!(out, "{variable} ==> ").expect("a string takes all text");
-    all(out, literals);
-}
-
 /// Says that the cost grows by the cost of the step, and that the step is one operator at
 /// most.
 fn step_cost_constraints(out: &mut String, task: &Task, digits: CostDigits) {
     let costs: BTreeSet<u32> = task.operators.iter().map(|op| op.cost).collect();
     for cost in costs.into_iter().filter(|&cost| cost > 0) {
         let variable = step_cost(cost);
-        write!(out, "@{variable} {variable} ==> ").expect("a string takes all text");
-        at_least(
-            out,
-            cost_difference(digits),
-            digits.max() + u128::from(cost),
-        );
+        write!(out, "@{variable} ").expect("a string takes all text");
+        let degree = digits.max() + u128::from(cost);
+        implies(out, &variable, cost_difference(digits), degree);
     }
 
     if let Some(others) = task.operators.len().checked_sub(1) {
@@ -356,15 +348,15 @@ fn claim_constraints(out: &mut String, task: &Task, digits: CostDigits) {
     let init = (0..task.num_facts())
         .map(|fact| signed(&Time::Before.fact(fact), task.init.0.contains(fact)));
     let free = digits.terms(Time::Before, true).map(|(_, digit)| digit);
-    implies(out, INIT_FAILS, init.chain(free).chain([not(&before)]));
+    implies_all(out, INIT_FAILS, init.chain(free).chain([not(&before)]));
 
     let goal = literals(&task.goal_pos, &task.goal_neg, Time::Before);
     write!(out, "@{GOAL_FAILS} ").expect("a string takes all text");
-    implies(out, GOAL_FAILS, goal.chain([before.clone()]));
+    implies_all(out, GOAL_FAILS, goal.chain([before.clone()]));
 
-    implies(out, STEP_FAILS, [before, not(&after)]);
-    write!(out, "{SOME_OPERATOR} {STEP_FAILS} ==> ").expect("a string takes all text");
-    at_least(out, units(operator_variables(task)), 1);
+    implies_all(out, STEP_FAILS, [before, not(&after)]);
+    write!(out, "{SOME_OPERATOR} ").expect("a string takes all text");
+    implies(out, STEP_FAILS, units(operator_variables(task)), 1);
 
     let failures = [INIT_FAILS, GOAL_FAILS, STEP_FAILS].map(str::to_owned);
     at_least(out, units(failures), 1);

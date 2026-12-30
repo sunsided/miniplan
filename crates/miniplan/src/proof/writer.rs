@@ -141,24 +141,54 @@ pub(super) fn at_least(out: &mut String, terms: impl IntoIterator<Item = Term>, 
     writeln!(out, ">= {degree} ;").expect("a string takes all text");
 }
 
-/// Appends "all of `literals` are true" to `out`.
-pub(super) fn all(out: &mut String, literals: impl IntoIterator<Item = String>) {
+/// Appends "if `variable` is true, then the sum of `terms` is at least `degree`" to `out`.
+///
+/// `VeriPB` has shorthands for this and for [`define`], but its release 3.0.2 does not accept
+/// them in formulas.
+pub(super) fn implies(
+    out: &mut String,
+    variable: &str,
+    terms: impl IntoIterator<Item = Term>,
+    degree: u128,
+) {
+    let escape = (degree, not(variable));
+    at_least(out, [escape].into_iter().chain(terms), degree);
+}
+
+/// [`implies`] for "all of `literals` are true".
+pub(super) fn implies_all(
+    out: &mut String,
+    variable: &str,
+    literals: impl IntoIterator<Item = String>,
+) {
     let terms: Vec<Term> = units(literals).collect();
     let degree = terms.len() as u128;
-    at_least(out, terms, degree);
+    implies(out, variable, terms, degree);
 }
 
 /// Appends "`variable` is true if and only if the sum of `terms` is at least `degree`" to
-/// `out`. Labels the two directions with [`only_if`] and [`if_`].
+/// `out`, one line per direction, with the labels [`only_if`] and [`if_`].
+///
+/// `degree` must be at most one above the sum of the coefficients.
 pub(super) fn define(
     out: &mut String,
     variable: &str,
     terms: impl IntoIterator<Item = Term>,
     degree: u128,
 ) {
-    let (forward, backward) = (only_if(variable), if_(variable));
-    write!(out, "{forward} {backward} {variable} <==> ").expect("a string takes all text");
-    at_least(out, terms, degree);
+    let terms: Vec<Term> = terms.into_iter().collect();
+    let total: u128 = terms.iter().map(|(coefficient, _)| coefficient).sum();
+    // The sum is below `degree` if the negated literals weigh at least this much.
+    let failing = total + 1 - degree;
+    let negated: Vec<Term> = terms
+        .iter()
+        .map(|(c, literal)| (*c, not(literal)))
+        .collect();
+
+    write!(out, "{} ", only_if(variable)).expect("a string takes all text");
+    implies(out, variable, terms, degree);
+    write!(out, "{} ", if_(variable)).expect("a string takes all text");
+    implies(out, &not(variable), negated, failing);
 }
 
 /// [`define`] for "all of `literals` are true".

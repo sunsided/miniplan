@@ -50,18 +50,49 @@ def without_labels(line):
     return re.sub(r"^(@\S+ )+", "", line)
 
 
+def parse(line):
+    """The `(coefficient, literal)` pairs and the degree of the constraint `line`."""
+    *terms, relation, degree, end = without_labels(line).split()
+    require((relation, end) == (">=", ";"), f"not a constraint: {line[:80]}")
+    pairs = [(int(number), literal) for number, literal in zip(terms[::2], terms[1::2])]
+    require(all(number >= 0 for number, _ in pairs), f"negative number: {line[:80]}")
+    return pairs, int(degree)
+
+
+def negated(literal):
+    """The literal that is true if and only if `literal` is false."""
+    return literal[1:] if literal.startswith("~") else "~" + literal
+
+
+def parse_definition(only_if, if_):
+    """The variable and the variables in the body of the definition with these two lines.
+
+    `v` if and only if `body >= degree` takes the lines `degree ~v + body >= degree` and
+    `rest v + negated body >= rest`, where `rest` is what the body can miss at most, plus 1.
+    """
+    (escape, *body), degree = parse(only_if)
+    variable = negated(escape[1])
+    rest = sum(number for number, _ in body) + 1 - degree
+    converse = [(rest, variable)] + [(number, negated(literal)) for number, literal in body]
+    require(
+        escape[0] == degree and parse(if_) == (converse, rest),
+        f"not a definition: {only_if[:80]}",
+    )
+    return variable, [literal.lstrip("~") for _, literal in body]
+
+
 def check_definitions(lines, reserved):
-    """Check that each line defines a new variable by the state, the cost or earlier ones."""
+    """Check that each pair of lines defines a new variable by the state, the cost or earlier ones."""
     defined = set()
-    for line in map(without_labels, lines):
-        variable, arrow, body = line.partition(" <==> ")
-        require(arrow, f"not a definition: {line[:80]}")
+    require(len(lines) % 2 == 0, "a definition is incomplete")
+    for only_if, if_ in zip(lines[::2], lines[1::2]):
+        variable, body = parse_definition(only_if, if_)
         require(VARIABLE.fullmatch(variable), f"not a variable: {variable}")
         require(
             variable not in reserved | defined and not STATE_VARIABLE.fullmatch(variable),
             f"`{variable}` is not new",
         )
-        for used in VARIABLE.findall(body):
+        for used in body:
             require(
                 used in defined or STATE_VARIABLE.fullmatch(used),
                 f"`{variable}` depends on `{used}`",
@@ -73,11 +104,15 @@ def check_definitions(lines, reserved):
 def check_claim(lines):
     """Check that the claim is about the initial state, the goal and one step."""
     init, goal, *rest = map(without_labels, lines)
-    require(init.startswith("init ==> ") and " 1 ~inv >= " in init, "wrong claim for the start")
-    require(goal.startswith("goal ==> ") and " 1 inv >= " in goal, "wrong claim for the goal")
+    for name, line, literal in [("init", init, "~inv"), ("goal", goal, "inv")]:
+        terms, degree = parse(line)
+        weights = [degree] + [1] * degree
+        require([number for number, _ in terms] == weights, f"wrong claim `{name}`")
+        ends = (terms[0][1], terms[-1][1])
+        require(ends == (f"~{name}", literal), f"wrong claim `{name}`")
     require(len(rest) == 3, "wrong number of claims")
-    require(rest[0] == "step ==> 1 inv 1 ~inv^ >= 2 ;", "wrong claim for the steps")
-    require(re.fullmatch(r"step ==> (1 t\d+ )*>= 1 ;", rest[1]), "wrong claim for the steps")
+    require(rest[0] == "2 ~step 1 inv 1 ~inv^ >= 2 ;", "wrong claim for the steps")
+    require(re.fullmatch(r"1 ~step (1 t\d+ )*>= 1 ;", rest[1]), "wrong claim for the steps")
     require(rest[2] == "1 init 1 goal 1 step >= 1 ;", "wrong combination of the claims")
 
 

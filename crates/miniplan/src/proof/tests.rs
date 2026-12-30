@@ -141,32 +141,19 @@ fn holds(line: &str, variables: &FxHashSet<String>) -> bool {
         None => variables.contains(literal),
     };
     let tokens = line.split(' ').filter(|token| !token.starts_with('@'));
-    let mut tokens: Vec<&str> = tokens.collect();
-    let arrow = tokens.iter().position(|token| token.ends_with("==>"));
-    let condition = arrow.map(|arrow| {
-        let is_equivalence = tokens[arrow] == "<==>";
-        let condition = is_true(tokens[0]);
-        tokens.drain(..=arrow);
-
-        (condition, is_equivalence)
-    });
-
+    let tokens: Vec<&str> = tokens.collect();
     let [terms @ .., ">=", degree, ";"] = tokens.as_slice() else {
         panic!("not a constraint: {line}");
     };
+
     let number = |text: &str| text.parse::<u128>().expect("a number");
     let sum: u128 = terms
         .chunks(2)
         .filter(|term| is_true(term[1]))
         .map(|term| number(term[0]))
         .sum();
-    let body = sum >= number(degree);
 
-    match condition {
-        None => body,
-        Some((condition, true)) => condition == body,
-        Some((condition, false)) => !condition || body,
-    }
+    sum >= number(degree)
 }
 
 /// Runs `scripts/verify_proof.py` on `proof` with the checker that the environment variable
