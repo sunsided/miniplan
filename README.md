@@ -167,7 +167,7 @@ Available heuristics:
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
 | `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`) |
 | `--max-nodes` | — | Maximum nodes to expand |
-| `--max-memory` | — | Maximum resident memory of the process during the search, in MiB (checked every 256 expansions; grounding is not covered) |
+| `--max-memory` | — | Maximum resident memory of the process during grounding and search, in MiB (checked throughout grounding and every 256 expansions; setting up a heuristic is not covered) |
 | `-o, --output` | `-` | Output file (`-` for stdout) |
 | `--format` | `plain` | Output format: `plain` writes steps as `(move(a,b))`, `ipc` as `(move a b)` for plan validators, `json` an object; `pop` plans add `; order i < j` lines or a JSON `orderings` list |
 | `--stats` | — | Print search statistics to stderr |

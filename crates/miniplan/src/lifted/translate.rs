@@ -6,8 +6,6 @@
 //! undeclared predicate, a wrong arity, an unbound variable or an unknown object. Equality
 //! is kept as a constraint on the parameters instead of being decided per binding.
 
-use std::time::Instant;
-
 use fixedbitset::FixedBitSet;
 use pddl::{
     ActionDefinition, AtomicFormula, ConditionalEffect, Domain, GoalDescription, InitElement,
@@ -25,6 +23,7 @@ use crate::lifted::state::LiftedState;
 use crate::lifted::task::{
     Arg, AtomPattern, GroundAtom, LiftedTask, ObjectId, Parameter, Predicate, PredicateId, Schema,
 };
+use crate::limits::SetupLimits;
 use crate::task::{Object, TaskMeta, TypeHierarchy};
 
 /// Translates `domain` and `problem` into a [`LiftedTask`] without grounding any action.
@@ -62,21 +61,21 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 /// assert!(!task.is_goal(&task.init));
 /// ```
 pub fn lift(domain: &Domain, problem: &Problem) -> Result<LiftedTask, MiniplanError> {
-    lift_until(domain, problem, None)
+    lift_until(domain, problem, &SetupLimits::default())
 }
 
-/// Lifts like [`lift`], but gives up at `deadline`.
+/// Lifts like [`lift`], but gives up at `limits`.
 ///
 /// Only expanding a quantified goal takes long enough to need it.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`lift`], and [`MiniplanError::SearchLimit`] once `deadline` has
-/// passed.
+/// Returns the errors of [`lift`], and [`MiniplanError::SearchLimit`] once one of
+/// `limits` is used up.
 pub(crate) fn lift_until(
     domain: &Domain,
     problem: &Problem,
-    deadline: Option<Instant>,
+    limits: &SetupLimits,
 ) -> Result<LiftedTask, MiniplanError> {
     reject_unsupported(domain, problem)?;
     check_metric(problem)?;
@@ -107,7 +106,7 @@ pub(crate) fn lift_until(
         )?);
     }
 
-    let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, deadline);
+    let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, limits);
     let (static_facts, init) = initial_facts(&symbols, &vocab, problem)?;
     let goal = goal_literals(problem, &vocab)?;
     let resolve = |atoms: &[Atom]| {

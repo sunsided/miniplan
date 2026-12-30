@@ -1,7 +1,5 @@
 //! The grounding entry point: fact universe, initial state, goal and operators.
 
-use std::time::Instant;
-
 use pddl::{
     ActionDefinition, Domain, GoalDescription, PredicateAtomicFormula, Problem, StructureDef,
 };
@@ -22,6 +20,7 @@ use crate::ground::statics::Statics;
 use crate::ground::types::{
     Binding, extract_objects, extract_types, objects_of_type, typed_params, visit_bindings,
 };
+use crate::limits::SetupLimits;
 use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 
 /// Ground a PDDL domain and problem into a [`Task`].
@@ -52,19 +51,19 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 /// action cost is not a number or a single fluent (see [`ActionCost`]), or the
 /// `:metric` is not `(minimize (total-cost))`.
 pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError> {
-    ground_until(domain, problem, None)
+    ground_until(domain, problem, &SetupLimits::default())
 }
 
-/// Grounds like [`ground`], but gives up at `deadline`.
+/// Grounds like [`ground`], but gives up at `limits`.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`ground`], and [`MiniplanError::SearchLimit`] once `deadline` has
-/// passed.
+/// Returns the errors of [`ground`], and [`MiniplanError::SearchLimit`] once one of
+/// `limits` is used up.
 pub(crate) fn ground_until(
     domain: &Domain,
     problem: &Problem,
-    deadline: Option<Instant>,
+    limits: &SetupLimits,
 ) -> Result<Task, MiniplanError> {
     reject_unsupported(domain, problem)?;
     check_metric(problem)?;
@@ -80,7 +79,7 @@ pub(crate) fn ground_until(
         declared_predicates(domain).chain(derived_heads),
         &objects,
         &types,
-        deadline,
+        limits,
     );
 
     let mut table = FactTable::default();
@@ -126,20 +125,27 @@ pub(crate) fn ground_until(
                 .collect(),
         },
     };
-    resize_states(&mut task);
+    resize_states(&mut task, limits)?;
 
     Ok(task)
 }
 
 /// Grows every bitset of `task` to the final number of facts, so states
 /// compare and hash alike however early they were built.
-fn resize_states(task: &mut Task) {
+///
+/// This can take most of the memory of a task with many operators and facts.
+///
+/// # Errors
+///
+/// Returns the error of [`SetupLimits::check`].
+fn resize_states(task: &mut Task, limits: &SetupLimits) -> Result<(), MiniplanError> {
     let num_facts = task.num_facts();
     let grow = |state: &mut State| state.0.grow(num_facts);
     grow(&mut task.init);
     grow(&mut task.goal_pos);
     grow(&mut task.goal_neg);
     for op in &mut task.operators {
+        limits.check()?;
         for state in [&mut op.pre_pos, &mut op.pre_neg, &mut op.add, &mut op.del] {
             grow(state);
         }
@@ -154,6 +160,8 @@ fn resize_states(task: &mut Task) {
             }
         }
     }
+
+    Ok(())
 }
 
 /// The domain's declared predicates with their arities.
@@ -423,7 +431,7 @@ struct ActionContext<'a> {
 /// # Errors
 ///
 /// Returns the errors of [`walk_goal_description`], [`extract_effects`],
-/// [`ActionCost`], [`typed_params`] and [`Vocabulary::check_deadline`].
+/// [`ActionCost`], [`typed_params`] and [`Vocabulary::check_limits`].
 fn ground_action(
     action: &ActionDefinition,
     context: &ActionContext<'_>,
@@ -444,7 +452,7 @@ fn ground_action(
     check_formula(&precondition, &params, vocab)?;
     let guards = StaticGuards::new(&precondition, &params, statics);
     let admits = |partial: &[Binding]| {
-        vocab.check_deadline()?;
+        vocab.check_limits()?;
         Ok(guards.admit(partial))
     };
     visit_bindings(&params, vocab.objects, vocab.types, admits, |bindings| {
@@ -563,7 +571,9 @@ mod tests {
     fn filtered_product(domain: &Domain, problem: &Problem) -> Vec<String> {
         let types = extract_types(domain).expect("types are supported");
         let objects = extract_objects(domain, problem).expect("types are supported");
-        let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, None);
+        let limits = SetupLimits::default();
+        let vocab = Vocabulary::new(declared_predicates(domain), &objects, &types, &limits);
+
         let rules = collect_derived(domain).expect("no derived predicates");
         let (_, init) = initial_facts(problem, &vocab, &rules).expect("initial facts are valid");
         let statics = Statics {
@@ -578,7 +588,7 @@ mod tests {
         let params = ["?x", "?y", "?z"].map(|name| (name.to_owned(), "object".to_owned()));
 
         let mut names = Vec::new();
-        for bindings in vocab.bindings(&params).expect("no deadline") {
+        for bindings in vocab.bindings(&params).expect("no limits") {
             let dnf = walk_goal_description(&precondition, &bindings, &vocab).expect("walks");
             for _ in dnf.iter().filter(|literals| statics.admits(literals)) {
                 names.push(operator_name("go", &bindings));

@@ -5,8 +5,6 @@
 //! with an undeclared predicate, a wrong arity, an unbound variable or an
 //! unknown object is an error instead of being dropped.
 
-use std::time::Instant;
-
 use pddl::{AtomicFormula, FunctionTerm, GoalDescription, Literal, PredicateAtomicFormula, Term};
 use pddl::{EqualityAtomicFormula, Typed, Variable};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -14,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::MiniplanError;
 use crate::ground::statics::Statics;
 use crate::ground::types::{Binding, typed_params, visit_bindings};
+use crate::limits::SetupLimits;
 use crate::task::{Fact, FactId, Object, State, TypeHierarchy};
 
 /// A grounded atom as `(predicate name, argument names)`.
@@ -49,27 +48,27 @@ pub(crate) struct Vocabulary<'a> {
     pub(crate) objects: &'a [Object],
     /// The domain's type hierarchy.
     pub(crate) types: &'a TypeHierarchy,
-    /// When grounding must stop; `None` lets it run to the end.
-    deadline: Option<Instant>,
+    /// When grounding must stop.
+    limits: &'a SetupLimits,
     /// Decides static atoms inside disjunctions; `None` until the initial facts are known.
     statics: Option<&'a Statics<'a>>,
 }
 
 impl<'a> Vocabulary<'a> {
     /// The vocabulary of `predicates` (name and arity) over `objects`, for grounding that
-    /// must stop at `deadline`.
+    /// must stop at `limits`.
     pub(crate) fn new(
         predicates: impl IntoIterator<Item = (String, usize)>,
         objects: &'a [Object],
         types: &'a TypeHierarchy,
-        deadline: Option<Instant>,
+        limits: &'a SetupLimits,
     ) -> Self {
         Self {
             arities: predicates.into_iter().collect(),
             object_names: objects.iter().map(|o| o.name.as_str()).collect(),
             objects,
             types,
-            deadline,
+            limits,
             statics: None,
         }
     }
@@ -93,19 +92,13 @@ impl<'a> Vocabulary<'a> {
         }
     }
 
-    /// Fails once the deadline has passed.
+    /// Fails once a limit of grounding is used up; see [`SetupLimits::check`].
     ///
     /// # Errors
     ///
-    /// Returns [`MiniplanError::SearchLimit`] after the deadline.
-    pub(crate) fn check_deadline(&self) -> Result<(), MiniplanError> {
-        if self.deadline.is_some_and(|end| Instant::now() >= end) {
-            return Err(MiniplanError::SearchLimit(
-                "time budget used up before the search started".into(),
-            ));
-        }
-
-        Ok(())
+    /// Returns [`MiniplanError::SearchLimit`] in that case.
+    pub(crate) fn check_limits(&self) -> Result<(), MiniplanError> {
+        self.limits.check()
     }
 
     /// Checks that `atom` names a declared predicate with the right arity and
@@ -184,7 +177,7 @@ impl<'a> Vocabulary<'a> {
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Vocabulary::check_deadline`].
+    /// Returns the error of [`Vocabulary::check_limits`].
     pub(super) fn bindings(
         &self,
         params: &[(String, String)],
@@ -194,7 +187,7 @@ impl<'a> Vocabulary<'a> {
             params,
             self.objects,
             self.types,
-            |_| self.check_deadline().map(|()| true),
+            |_| self.check_limits().map(|()| true),
             |binding| {
                 all.push(binding.to_vec());
                 Ok(())
@@ -278,7 +271,7 @@ pub(crate) fn walk_goal_description(
         GoalDescription::ForAll(vars, body) => {
             let mut results = vec![LiteralSet::default()];
             for inner in vocab.quantified_bindings(vars, bindings)? {
-                vocab.check_deadline()?;
+                vocab.check_limits()?;
                 let sub = walk_goal_description(body, &inner, vocab)?;
                 results = cartesian_product_dnf(&results, &sub)?;
             }
@@ -288,7 +281,7 @@ pub(crate) fn walk_goal_description(
         GoalDescription::Exists(vars, body) => {
             let mut all = Vec::new();
             for inner in vocab.quantified_bindings(vars, bindings)? {
-                vocab.check_deadline()?;
+                vocab.check_limits()?;
                 all.extend(walk_goal_description(body, &inner, vocab)?);
             }
 
@@ -534,7 +527,8 @@ mod tests {
             type_name: "object".into(),
         });
         let types = TypeHierarchy::new();
-        let vocab = Vocabulary::new([("p".to_owned(), 1)], &objects, &types, None);
+        let limits = SetupLimits::default();
+        let vocab = Vocabulary::new([("p".to_owned(), 1)], &objects, &types, &limits);
         let gd = GoalDescription::from_str(src).expect("goal parses");
 
         walk_goal_description(&gd, &bindings(), &vocab)

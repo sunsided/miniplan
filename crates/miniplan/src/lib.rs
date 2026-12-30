@@ -80,6 +80,7 @@ mod finite_domain;
 pub mod ground;
 pub mod heuristic;
 pub mod lifted;
+mod limits;
 pub mod pddl_io;
 pub mod plan;
 pub mod search;

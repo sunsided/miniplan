@@ -20,7 +20,8 @@ clap = { version = "4", features = ["derive"] }
 fixedbitset = "0.5"
 heuristic-search = "0.5"
 indexmap = "2"
-memory-stats = "1"
+# Without `always_use_statm`, reading the memory takes longer the more the process uses.
+memory-stats = { version = "1", features = ["always_use_statm"] }
 miniplan = { version = "0.6.0", path = "crates/miniplan" }
 pddl = "0.5"
 pddl-validate = "0.1"

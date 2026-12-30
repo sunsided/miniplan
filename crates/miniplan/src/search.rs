@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 use crate::error::MiniplanError;
 use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HLmCut, HMax, HScp, HZero};
 use crate::lifted::LiftedTask;
+use crate::limits::SetupLimits;
 use crate::plan::Plan;
 use crate::task::{State, Task};
 
@@ -144,7 +145,8 @@ pub struct SearchLimits {
     ///
     /// Read from the operating system when the search starts and then after every 256
     /// expansions, so a search can grow past it by up to 256 expansions' worth of memory.
-    /// It covers the search only: grounding or lifting runs before the search starts.
+    /// [`Solver::solve_pddl`] checks it during grounding or lifting, too. Setting up a
+    /// heuristic is not covered.
     /// Not enforced on platforms where the process's memory cannot be read.
     pub memory_mb: Option<u64>,
 }
@@ -603,7 +605,7 @@ impl Solver {
 
     /// Solve a parsed PDDL problem: lift it for a lifted planner, ground it otherwise.
     ///
-    /// The time budget covers both steps. If it runs out before the search starts, the
+    /// The time and memory budgets cover both steps. If one runs out before the search starts, the
     /// outcome is [`SearchOutcome::LimitReached`] with no expanded nodes.
     ///
     /// # Errors
@@ -640,7 +642,7 @@ impl Solver {
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
         let start = Instant::now();
-        let deadline = limits.time_budget.and_then(|time| start.checked_add(time));
+        let setup = SetupLimits::new(limits, start);
         let rest = || SearchLimits {
             time_budget: limits
                 .time_budget
@@ -649,10 +651,10 @@ impl Solver {
         };
 
         let result = if choice.kind.is_lifted() {
-            crate::lifted::lift_until(domain, problem, deadline)
+            crate::lifted::lift_until(domain, problem, &setup)
                 .and_then(|task| self.solve_lifted_task(&task, choice, &rest()))
         } else {
-            crate::ground::ground_until(domain, problem, deadline)
+            crate::ground::ground_until(domain, problem, &setup)
                 .and_then(|task| self.solve_task(&task, choice, &rest()))
         };
 
