@@ -45,6 +45,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
   - `lifted-bfws` — best-first width search BFWS(f5)
 - **Bidirectional heuristic search**: `bidij`, `bibfs-uc`, `nbs` (NBS), `bae` (BAE*)
 - **Heuristics**: `hff` (relaxed-plan), `hadd`, `hmax`, `goal-count`, `blind` (admissible only if every action costs at least 1), `zero`, for grounded and lifted planners; `scp` (saturated cost partitioning over projections) and `lmcut` (landmark-cut), both admissible, for `astar`, `gbfs`, `nbs` and `bae` only
+- **Optimality proofs**: `--proof` writes a proof that no plan is cheaper, or that there is none, for the independent checker VeriPB (see [Proofs](#proofs))
 - **Output formats**: plain, IPC, JSON
 - **Search limits**: time budget, node budget, memory limit
 - **Structured logging** via `tracing`
@@ -172,6 +173,7 @@ Available heuristics:
 | `--format` | `plain` | Output format: `plain` writes steps as `(move(a,b))`, `ipc` as `(move a b)` for plan validators, `json` an object; `pop` plans add `; order i < j` lines or a JSON `orderings` list |
 | `--stats` | — | Print search statistics to stderr |
 | `--validate` | — | Check the plan and its cost with an independent validator before writing it |
+| `--proof` | — | Prove that the plan is optimal, or that there is none, and write the proof to `PATH.opb` and `PATH.pbp` (see [Proofs](#proofs)). `--timeout` and `--max-memory` apply to it separately; exits with 5 if there is no proof |
 | `--domain` | — | Domain name (when input contains multiple) |
 | `--problem` | — | Problem name (when input contains multiple) |
 | `-v` | — | Verbosity (count-based: `-v` info, `-vv` debug, `-vvv` trace) |
@@ -318,6 +320,31 @@ as an `orderings` list of `[i, j]` arrays. `task example:pop`, `task example:pop
 and `task example:compare:pop` run these, and
 `cargo run -p miniplan --example partial_order` groups the steps into parallel layers from
 the library.
+
+### Proofs
+
+A plan is easy to check. That no cheaper plan exists is not, so with `--proof` miniplan writes
+the reason down for [VeriPB](https://gitlab.com/MIAOresearch/software/VeriPB), a proof checker
+that knows nothing about planning:
+
+```bash
+cargo install veripb   # needs Rust 1.92
+miniplan solve -H scp --validate --proof gripper examples/pddl/gripper.pddl
+python3 scripts/verify_proof.py gripper.opb gripper.pbp
+```
+
+`--validate` checks that the plan works and what it costs, and the proof shows that every plan
+costs at least as much. The script checks the form of the claim and then runs `veripb`. What
+remains to be trusted is the grounder and the description of the task at the top of the `.opb`
+file.
+
+- Any planner works, since the proof is made from the task and the cost alone. If the plan is not
+  optimal, there is no proof.
+- For a problem without a plan, the proof treats every action as free and shows that a plan
+  would still cost at least 1.
+- Making the proof takes up to about ten times as long as `astar` with `hmax`, and a hard problem
+  gives files of hundreds of megabytes. A problem that only `scp` solves quickly can be out of
+  reach.
 
 ### Lifted planning
 

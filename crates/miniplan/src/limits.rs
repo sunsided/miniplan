@@ -1,4 +1,4 @@
-//! Time and memory limits for the work before a search: grounding and lifting.
+//! Time and memory limits for the work around a search: grounding, lifting and proofs.
 
 use std::cell::Cell;
 use std::time::Instant;
@@ -28,7 +28,7 @@ fn exceeds_mib(bytes: usize, max_mib: u64) -> bool {
     u64::try_from(bytes).unwrap_or(u64::MAX) > max_mib.saturating_mul(MIB)
 }
 
-/// When grounding or lifting must stop. The default has no limits.
+/// When grounding, lifting or a proof must stop. The default has no limits.
 #[derive(Default)]
 pub(crate) struct SetupLimits {
     /// The time at which to stop.
@@ -57,7 +57,7 @@ impl SetupLimits {
     /// Returns [`MiniplanError::SearchLimit`] past the deadline or above the memory limit.
     pub(crate) fn check(&self) -> Result<(), MiniplanError> {
         let used_up = |what: &str| {
-            let message = format!("{what} budget used up before the search started");
+            let message = format!("{what} budget used up");
             Err(MiniplanError::SearchLimit(message))
         };
 

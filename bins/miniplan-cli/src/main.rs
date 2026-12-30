@@ -21,12 +21,14 @@ use clap::{Args, Parser, Subcommand};
 
 use miniplan::ground::ground;
 use miniplan::pddl_io::{Domain, Problem, load_files_named};
+use miniplan::plan::Plan;
 use miniplan::search::{
     PlannerChoice, PlannerConfig, PlannerKind, SearchLimits, SearchOutcome, SearchStats, Solver,
 };
 
 mod duration;
 mod plan_writer;
+mod proof;
 mod tui;
 mod validate;
 
@@ -151,6 +153,11 @@ struct SolveArgs {
     /// Check the plan and its cost with an independent validator before writing it
     #[arg(long)]
     validate: bool,
+
+    /// Prove that the plan is optimal, or that there is none, and write the proof for the
+    /// `VeriPB` checker to PATH.opb and PATH.pbp. The limits apply to it separately
+    #[arg(long, value_name = "PATH")]
+    proof: Option<PathBuf>,
 }
 
 /// Parses the command line, sets up logging and runs the chosen subcommand.
@@ -258,7 +265,7 @@ fn cmd_solve(args: &SolveArgs) -> Result<()> {
         .solve_pddl(&domain, &problem, &choice, &limits)
         .context("Failed to ground, lift or search the task")?;
 
-    report_outcome(outcome, args, &domain, &problem)
+    report_outcome(outcome, args, &limits, (&domain, &problem))
 }
 
 /// The planner options `-O` accepts. The built-in planner factories read exactly these:
@@ -320,14 +327,19 @@ fn parse_option(option: &str) -> Result<(&str, &str)> {
 ///
 /// # Errors
 ///
-/// Returns an error only when a found plan cannot be written or fails `--validate`; otherwise
-/// it never returns.
+/// Returns an error only when a found plan cannot be written or fails `--validate`, or when
+/// `--proof` fails; otherwise it never returns.
 fn report_outcome(
     outcome: SearchOutcome,
     args: &SolveArgs,
-    domain: &Domain,
-    problem: &Problem,
+    limits: &SearchLimits,
+    (domain, problem): (&Domain, &Problem),
 ) -> Result<()> {
+    let prove = |plan: Option<&Plan>| match &args.proof {
+        Some(path) => proof::write_proof(domain, problem, plan, limits, path),
+        None => Ok(()),
+    };
+
     match outcome {
         SearchOutcome::Plan(plan, stats) => {
             if args.validate {
@@ -339,6 +351,7 @@ fn report_outcome(
                 print_full_stats(&stats);
             }
 
+            prove(Some(&plan))?;
             process::exit(0);
         }
         SearchOutcome::Unsolvable(stats) => {
@@ -347,6 +360,7 @@ fn report_outcome(
                 print_short_stats(&stats);
             }
 
+            prove(None)?;
             process::exit(1);
         }
         SearchOutcome::LimitReached(stats) => {

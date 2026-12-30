@@ -274,6 +274,85 @@ fn solve_unsolvable_exits_1() {
     assert!(stderr.contains("Search stats:"), "{stderr}");
 }
 
+/// `--proof` writes the claim with the cost of the plan and the derivation. For a problem
+/// without a plan, the claim has free operators and the bound 1.
+#[test]
+fn solve_writes_a_proof() {
+    let unsolvable = temp_path("unsolvable-proof.pddl");
+    std::fs::write(&unsolvable, UNSOLVABLE_PDDL).unwrap();
+    let gripper = example("gripper-small.pddl");
+    let cases = [
+        (gripper.as_str(), 0, "at least 7."),
+        (unsolvable.to_str().unwrap(), 1, "at least 1."),
+    ];
+
+    for (problem, code, bound) in cases {
+        let path = temp_path("proof");
+        let output = run(&[
+            "solve",
+            problem,
+            "-H",
+            "hmax",
+            "--proof",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(code), "{}", stderr(&output));
+
+        let [formula, derivation] = [".opb", ".pbp"].map(|suffix| {
+            let file = format!("{}{suffix}", path.display());
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::remove_file(file).unwrap();
+
+            text
+        });
+        let claim = formula.lines().next().unwrap();
+        assert!(claim.ends_with(bound), "{claim}");
+        assert!(derivation.contains("conclusion UNSAT"));
+    }
+
+    std::fs::remove_file(unsolvable).unwrap();
+}
+
+/// A plan that is not optimal has no proof: exit code 5, but the plan is still written.
+#[test]
+fn solve_without_optimal_plan_writes_no_proof() {
+    let problem = temp_path("detour.pddl");
+    std::fs::write(
+        &problem,
+        "(define (domain d) (:requirements :strips :action-costs)
+           (:predicates (a) (b) (c)) (:functions (total-cost) - number)
+           (:action direct :parameters () :precondition (a)
+             :effect (and (c) (increase (total-cost) 9)))
+           (:action first :parameters () :precondition (a)
+             :effect (and (b) (increase (total-cost) 1)))
+           (:action second :parameters () :precondition (b)
+             :effect (and (c) (increase (total-cost) 1))))
+         (define (problem p) (:domain d) (:init (a) (= (total-cost) 0)) (:goal (c))
+           (:metric minimize (total-cost)))",
+    )
+    .unwrap();
+    let path = temp_path("no-proof");
+
+    let output = run(&[
+        "solve",
+        problem.to_str().unwrap(),
+        "-p",
+        "bfs",
+        "--proof",
+        path.to_str().unwrap(),
+    ]);
+
+    std::fs::remove_file(problem).unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    assert!(stdout(&output).contains("direct"), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("a cheaper plan exists"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!path.with_extension("opb").exists());
+}
+
 /// Stdout and stderr of `output` together, for log lines whose stream is not part of the
 /// contract.
 fn all_output(output: &std::process::Output) -> String {

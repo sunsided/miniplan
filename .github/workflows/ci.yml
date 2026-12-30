@@ -132,6 +132,23 @@ jobs:
       # Remove for binary-only crates (no library target, no doctests).
       - run: cargo test --workspace --all-features --doc
 
+  proof:
+    name: proofs (VeriPB)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master  zizmor: ignore[ref-version-mismatch] -- branch pin, Dependabot cannot bump it
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Not part of `task ci`, because it needs this checker. `task test:proof` runs the tests.
+      - run: cargo install veripb --version 3.0.2 --locked
+      - run: cargo test -p miniplan --lib proof -- --ignored
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest

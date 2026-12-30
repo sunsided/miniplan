@@ -27,6 +27,7 @@
 //!   generation, for the lifted planners.
 //! - [`task`] — grounded task representation (facts, operators, states).
 //! - [`plan`] — plan representation and formatting.
+//! - [`proof`] — proofs of lower bounds and unsolvability for the `VeriPB` checker.
 //! - [`pddl_io`] — convenience wrappers around `pddl::Parser` for loading PDDL
 //!   from strings, files, or multiple files.
 //! - [`error`] — error types for parsing, grounding, and search.
@@ -83,6 +84,7 @@ pub mod lifted;
 mod limits;
 pub mod pddl_io;
 pub mod plan;
+pub mod proof;
 pub mod search;
 pub mod task;
 
