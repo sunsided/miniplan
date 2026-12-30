@@ -35,6 +35,7 @@ use crate::search::meet::MeetIndex;
 use crate::search::open_list::{OpenEntry, prefer_forward};
 use crate::search::outcome::{Budget, ParentMap, ROOT_OP, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, regress};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
@@ -98,6 +99,8 @@ impl Planner for BiDij {
 struct Search<'a> {
     /// The task being solved.
     task: &'a Task,
+    /// Finds the operators applicable in a forward state.
+    successors: SuccessorIndex<'a>,
     /// Limits and clock of this run.
     budget: Budget<'a>,
     /// Counters reported with the outcome.
@@ -120,6 +123,7 @@ impl<'a> Search<'a> {
 
         Self {
             task,
+            successors: SuccessorIndex::new(task),
             budget,
             stats: SearchStats::default(),
             forward: DijkstraSide::new(task.init.clone()),
@@ -198,15 +202,12 @@ impl<'a> Search<'a> {
         self.stats.nodes_expanded += 1;
         self.meets.expand_forward(&state, g);
 
-        let task = self.task;
-        for op in &task.operators {
-            if state.applicable(op) {
-                let next = state.apply(op);
-                let new_g = g + f64::from(op.cost);
-                if self.forward.relax(next.clone(), new_g, &state, op.id) {
-                    self.meets.label_forward(&next, new_g);
-                    self.stats.nodes_generated += 1;
-                }
+        for op in self.successors.applicable(&state) {
+            let next = state.apply(op);
+            let new_g = g + f64::from(op.cost);
+            if self.forward.relax(next.clone(), new_g, &state, op.id) {
+                self.meets.label_forward(&next, new_g);
+                self.stats.nodes_generated += 1;
             }
         }
     }

@@ -39,6 +39,7 @@ use crate::search::meet::MeetIndex;
 use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
 use crate::search::outcome::{Budget, reject_conditional_effects};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{Heuristic, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
@@ -124,6 +125,8 @@ impl Planner for Bae {
 struct Search<'a> {
     /// The task being solved.
     task: &'a Task,
+    /// Finds the operators applicable in a forward state.
+    successors: SuccessorIndex<'a>,
     /// The forward heuristic.
     heuristic: &'a dyn Heuristic,
     /// Limits and clock of this run.
@@ -147,6 +150,7 @@ impl<'a> Search<'a> {
     fn new(task: &'a Task, heuristic: &'a dyn Heuristic, budget: Budget<'a>) -> Self {
         let mut search = Self {
             task,
+            successors: SuccessorIndex::new(task),
             heuristic,
             budget,
             stats: SearchStats::default(),
@@ -241,14 +245,11 @@ impl<'a> Search<'a> {
         self.stats.nodes_expanded += 1;
         self.meets.expand_forward(&state, g);
 
-        let task = self.task;
-        for op in &task.operators {
-            if state.applicable(op) {
-                let next = state.apply(op);
-                let new_g = g + f64::from(op.cost);
-                if self.forward.improves(&next, new_g) {
-                    self.open_forward(next, new_g, &state, op.id);
-                }
+        for op in self.successors.applicable(&state) {
+            let next = state.apply(op);
+            let new_g = g + f64::from(op.cost);
+            if self.forward.improves(&next, new_g) {
+                self.open_forward(next, new_g, &state, op.id);
             }
         }
     }

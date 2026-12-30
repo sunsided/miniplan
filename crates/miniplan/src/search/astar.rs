@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::MiniplanError;
 use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
@@ -77,20 +78,17 @@ impl Astar {
     }
 
     /// The successors of `node` that are neither closed nor reached more cheaply before,
-    /// recording their new `g` in `g_scores`.
+    /// recording their new `g` in `g_scores`. `index` is built from `task`.
     fn successors(
         &self,
         task: &Task,
+        index: &SuccessorIndex<'_>,
         node: &AstarNode,
         closed: &FxHashSet<State>,
         g_scores: &mut FxHashMap<State, f64>,
     ) -> Vec<AstarNode> {
         let mut successors = Vec::new();
-        for op in &task.operators {
-            if !node.state.applicable(op) {
-                continue;
-            }
-
+        for op in index.applicable(&node.state) {
             let next = node.state.apply(op);
             if closed.contains(&next) {
                 continue;
@@ -136,6 +134,7 @@ impl Planner for Astar {
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
+        let index = SuccessorIndex::new(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut g_scores = FxHashMap::default();
@@ -163,7 +162,7 @@ impl Planner for Astar {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &node, &closed, &mut g_scores) {
+            for successor in self.successors(task, &index, &node, &closed, &mut g_scores) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

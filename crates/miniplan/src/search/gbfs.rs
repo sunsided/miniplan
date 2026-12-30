@@ -9,6 +9,7 @@ use rustc_hash::FxHashSet;
 use crate::error::MiniplanError;
 use crate::search::Heuristic;
 use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, State, Task};
 
@@ -75,14 +76,16 @@ impl Gbfs {
         Gbfs { heuristic }
     }
 
-    /// The successors of `node` that are not closed yet.
-    fn successors(&self, task: &Task, node: &GbfsNode, closed: &FxHashSet<State>) -> Vec<GbfsNode> {
+    /// The successors of `node` that are not closed yet. `index` is built from `task`.
+    fn successors(
+        &self,
+        task: &Task,
+        index: &SuccessorIndex<'_>,
+        node: &GbfsNode,
+        closed: &FxHashSet<State>,
+    ) -> Vec<GbfsNode> {
         let mut successors = Vec::new();
-        for op in &task.operators {
-            if !node.state.applicable(op) {
-                continue;
-            }
-
+        for op in index.applicable(&node.state) {
             let next = node.state.apply(op);
             if closed.contains(&next) {
                 continue;
@@ -119,6 +122,7 @@ impl Planner for Gbfs {
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
+        let index = SuccessorIndex::new(task);
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut closed = FxHashSet::default();
@@ -144,7 +148,7 @@ impl Planner for Gbfs {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in self.successors(task, &node, &closed) {
+            for successor in self.successors(task, &index, &node, &closed) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }
