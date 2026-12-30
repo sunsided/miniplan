@@ -46,7 +46,7 @@ impl LiftedHeuristic {
     /// use miniplan::search::LiftedHeuristic;
     ///
     /// assert_eq!(LiftedHeuristic::from_name("hmax").unwrap(), LiftedHeuristic::HMax);
-    /// assert!(LiftedHeuristic::from_name("lm-cut").is_err());
+    /// assert!(LiftedHeuristic::from_name("lmcut").is_err());
     /// ```
     pub fn from_name(name: &str) -> Result<Self, MiniplanError> {
         match name {

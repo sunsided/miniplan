@@ -51,7 +51,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::error::MiniplanError;
-use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HMax, HZero};
+use crate::heuristic::{BlindHeuristic, GoalCountHeuristic, HAdd, HFF, HLmCut, HMax, HZero};
 use crate::lifted::LiftedTask;
 use crate::plan::Plan;
 use crate::task::{State, Task};
@@ -501,12 +501,13 @@ type MakeHeuristic = fn() -> Box<dyn Heuristic>;
 ///
 /// [`Registry::heuristics`] lists exactly these, and the built-in heuristic planners accept
 /// exactly these names (see [`heuristic_option`]).
-const BUILTIN_HEURISTICS: [(&str, MakeHeuristic); 6] = [
+const BUILTIN_HEURISTICS: [(&str, MakeHeuristic); 7] = [
     ("blind", || Box::new(BlindHeuristic)),
     ("goal-count", || Box::new(GoalCountHeuristic)),
     ("hadd", || Box::new(HAdd)),
     ("hmax", || Box::new(HMax)),
     ("hff", || Box::new(HFF)),
+    ("lmcut", || Box::new(HLmCut)),
     ("zero", || Box::new(HZero)),
 ];
 

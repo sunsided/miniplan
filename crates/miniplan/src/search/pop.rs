@@ -69,7 +69,7 @@ impl PopRanking {
     /// use miniplan::search::PopRanking;
     ///
     /// assert_eq!(PopRanking::from_name("hmax").unwrap(), PopRanking::HMax);
-    /// assert!(PopRanking::from_name("lm-cut").is_err());
+    /// assert!(PopRanking::from_name("lmcut").is_err());
     /// ```
     pub fn from_name(name: &str) -> Result<Self, MiniplanError> {
         match name {

@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
 use crate::search::outcome::{Budget, Trail};
@@ -17,7 +17,8 @@ use crate::task::{State, Task};
 struct AstarNode {
     /// `g + h`: path cost so far plus the heuristic estimate to the goal.
     f_score: HValue,
-    /// Path cost from the initial state to [`AstarNode::state`].
+    /// Cost of the path that opened this node. A cheaper path to [`AstarNode::state`] may
+    /// have been found since; the node is then skipped.
     g_score: f64,
     /// The state this node stands for.
     state: State,
@@ -54,7 +55,8 @@ impl Ord for AstarNode {
 ///
 /// A* expands nodes in order of `f = g + h`, where `g` is the cost from the
 /// start and `h` is the heuristic estimate to the goal. With an admissible
-/// heuristic, A* guarantees optimal solutions.
+/// heuristic, A* guarantees optimal solutions. A state reached again more cheaply is
+/// expanded again, so the heuristic need not be consistent.
 ///
 /// # Examples
 ///
@@ -77,24 +79,19 @@ impl Astar {
         Astar { heuristic }
     }
 
-    /// The successors of `node` that are neither closed nor reached more cheaply before,
+    /// The successors of `node` that were not reached as cheaply before,
     /// recording their new `g` in `g_scores` and their links in `trail`. `estimate`
     /// and `index` belong to the task. States the heuristic calls dead ends are dropped.
     fn successors(
         estimate: &PreparedHeuristic<'_>,
         index: &SuccessorIndex<'_>,
         node: &AstarNode,
-        closed: &FxHashSet<State>,
         g_scores: &mut FxHashMap<State, f64>,
         trail: &mut Trail,
     ) -> Vec<AstarNode> {
         let mut successors = Vec::new();
         for op in index.applicable(&node.state) {
             let next = node.state.apply(op);
-            if closed.contains(&next) {
-                continue;
-            }
-
             let new_g = node.g_score + f64::from(op.cost);
             if g_scores
                 .get(&next)
@@ -142,7 +139,6 @@ impl Planner for Astar {
         let mut stats = SearchStats::default();
         let mut open = BinaryHeap::new();
         let mut g_scores = FxHashMap::default();
-        let mut closed = FxHashSet::default();
         let mut trail = Trail::default();
 
         let init_h = estimate(&task.init);
@@ -159,7 +155,7 @@ impl Planner for Astar {
         g_scores.insert(task.init.clone(), 0.0);
 
         while let Some(node) = open.pop() {
-            if !closed.insert(node.state.clone()) {
+            if node.g_score > g_scores[&node.state] {
                 continue;
             }
 
@@ -172,9 +168,7 @@ impl Planner for Astar {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for successor in
-                Self::successors(&estimate, &index, &node, &closed, &mut g_scores, &mut trail)
-            {
+            for successor in Self::successors(&estimate, &index, &node, &mut g_scores, &mut trail) {
                 stats.nodes_generated += 1;
                 open.push(successor);
             }

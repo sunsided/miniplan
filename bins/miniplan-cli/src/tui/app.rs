@@ -669,6 +669,7 @@ fn default_heuristics() -> Vec<HeuristicEntry> {
         ("hff", "Relaxed-plan (FF) heuristic"),
         ("hadd", "Additive heuristic"),
         ("hmax", "Max heuristic"),
+        ("lmcut", "Landmark-cut heuristic (admissible)"),
         ("goal-count", "Count of unsatisfied goals"),
         ("blind", "Blind heuristic (h=1)"),
     ]
