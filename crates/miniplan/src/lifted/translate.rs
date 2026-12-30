@@ -38,10 +38,9 @@ use crate::task::{Object, TaskMeta, TypeHierarchy};
 ///   `:constraints`, timed initial literals, `either` types, derived predicates,
 ///   quantified preconditions (`exists`, `forall`), conditional or quantified effects
 ///   (`when`, `forall`), function terms, and equalities over names that are not objects.
-/// - [`MiniplanError::Ground`] for a negated non-atom, an `imply` or a numeric comparison
-///   in a precondition or the goal, an unsatisfiable goal, or an atom with an undeclared
-///   predicate, a wrong arity, an unbound variable or an unknown object, as for
-///   [`ground`](crate::ground::ground).
+/// - [`MiniplanError::Ground`] for a numeric comparison in a precondition or the goal, an
+///   unsatisfiable goal, or an atom with an undeclared predicate, a wrong arity, an unbound
+///   variable or an unknown object, as for [`ground`](crate::ground::ground).
 /// - [`MiniplanError::Unsupported`] for a disjunctive goal, a `:metric` other than
 ///   `(minimize (total-cost))` and action costs read from numeric fluents, and the other errors of action-cost extraction, as for
 ///   [`ground`](crate::ground::ground).

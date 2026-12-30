@@ -78,7 +78,8 @@ impl ActionCost {
     /// # Errors
     ///
     /// Returns [`MiniplanError::Ground`] when `:init` gives the function no value for any
-    /// arguments, which is more likely a mistake than intended, or when the value is not a whole number in `0..=u32::MAX`.
+    /// arguments, which is more likely a mistake than intended, or when the value is not a
+    /// whole number in `0..=u32::MAX`.
     pub(crate) fn ground(
         &self,
         bindings: &[Binding],
