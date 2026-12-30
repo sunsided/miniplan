@@ -118,9 +118,19 @@ struct RpgResult {
     /// Relaxed cost per fact index: `0.0` for facts of the start state,
     /// `f64::INFINITY` for facts the relaxation cannot reach.
     fact_cost: Vec<f64>,
-    /// Index into `task.operators` of the operator that set each fact's
-    /// current cost; `None` for start facts and unreachable facts.
-    achiever: Vec<Option<usize>>,
+    /// What set each fact's current cost; `None` for start facts and
+    /// unreachable facts.
+    achiever: Vec<Option<Achiever>>,
+}
+
+/// The effect that reaches a fact most cheaply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Achiever {
+    /// Index into `task.operators`.
+    op: usize,
+    /// Index into the operator's conditional effects. `None` if the operator
+    /// adds the fact unconditionally.
+    conditional: Option<usize>,
 }
 
 /// How the relaxed exploration combines the costs of an operator's preconditions.
@@ -155,7 +165,7 @@ struct RpgBuilder<'a> {
     /// Current relaxed cost per fact index; see [`RpgResult::fact_cost`].
     fact_cost: Vec<f64>,
     /// Current cheapest achiever per fact index; see [`RpgResult::achiever`].
-    achiever: Vec<Option<usize>>,
+    achiever: Vec<Option<Achiever>>,
     /// Facts reached so far; only grows.
     reached: FixedBitSet,
 }
@@ -205,16 +215,24 @@ impl<'a> RpgBuilder<'a> {
     fn relax_operator(&mut self, op_idx: usize, op: &Operator) -> bool {
         let pre_cost = self.combined_cost(&op.pre_pos);
         let cost = f64::from(op.cost) + pre_cost;
-        let mut lowered = self.lower_costs(&op.add, cost, op_idx);
+        let unconditional = Achiever {
+            op: op_idx,
+            conditional: None,
+        };
+        let mut lowered = self.lower_costs(&op.add, cost, unconditional);
 
-        for cond in &op.conditional {
+        for (cond_idx, cond) in op.conditional.iter().enumerate() {
             if self.holds(&cond.cond_pos) {
                 let cond_cost = f64::from(op.cost)
                     + match self.aggregate {
                         Aggregate::Sum => pre_cost + self.combined_cost(&cond.cond_pos),
                         Aggregate::Max => pre_cost.max(self.combined_cost(&cond.cond_pos)),
                     };
-                lowered |= self.lower_costs(&cond.add, cond_cost, op_idx);
+                let achiever = Achiever {
+                    op: op_idx,
+                    conditional: Some(cond_idx),
+                };
+                lowered |= self.lower_costs(&cond.add, cond_cost, achiever);
             }
         }
 
@@ -235,16 +253,16 @@ impl<'a> RpgBuilder<'a> {
         }
     }
 
-    /// Records `cost` and `op_idx` for every fact of `add` that is currently
+    /// Records `cost` and `achiever` for every fact of `add` that is currently
     /// more expensive, marking it reached.
     ///
     /// Returns whether some fact got a lower cost.
-    fn lower_costs(&mut self, add: &State, cost: f64, op_idx: usize) -> bool {
+    fn lower_costs(&mut self, add: &State, cost: f64, achiever: Achiever) -> bool {
         let mut lowered = false;
         for bit in add.0.ones() {
             if cost < self.fact_cost[bit] {
                 self.fact_cost[bit] = cost;
-                self.achiever[bit] = Some(op_idx);
+                self.achiever[bit] = Some(achiever);
                 self.reached.set(bit, true);
                 lowered = true;
             }
@@ -322,7 +340,8 @@ pub(crate) fn rpg_fact_costs(task: &Task, state: &State) -> Vec<f64> {
 /// Cost of a relaxed plan for the positive goal, extracted backwards from the
 /// achievers of `rpg`.
 ///
-/// Each achiever operator is counted once, however many facts it supports.
+/// Each achiever operator is counted once, however many facts it supports. A
+/// fact that a conditional effect adds also needs that effect's condition.
 /// Unreachable goal facts are skipped; [`HFF::estimate`] rules them out first.
 fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
     let mut marked_ops = std::collections::HashSet::new();
@@ -343,16 +362,19 @@ fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
             continue;
         }
 
-        if let Some(Some(op_idx)) = rpg.achiever.get(fact.0).copied()
-            && marked_ops.insert(op_idx)
-            && let Some(op) = task.operators.get(op_idx)
-        {
+        let Some(achiever) = rpg.achiever[fact.0] else {
+            continue;
+        };
+
+        let op = &task.operators[achiever.op];
+        if marked_ops.insert(achiever.op) {
             total_cost += f64::from(op.cost);
-            for pre_bit in op.pre_pos.0.ones() {
-                if !visited.contains(&FactId(pre_bit)) {
-                    goals_to_achieve.push(FactId(pre_bit));
-                }
-            }
+            goals_to_achieve.extend(op.pre_pos.0.ones().map(FactId));
+        }
+
+        if let Some(cond_idx) = achiever.conditional {
+            let condition = &op.conditional[cond_idx].cond_pos;
+            goals_to_achieve.extend(condition.0.ones().map(FactId));
         }
     }
 
@@ -433,7 +455,7 @@ fn min_regression_cost(op: &Operator, back_cost: &[f64], forbiddable: &FixedBitS
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Fact, FactId, OpId, Operator, Task, TaskMeta, TypeHierarchy};
+    use crate::task::{CondEffect, Fact, FactId, OpId, Operator, Task, TaskMeta, TypeHierarchy};
     use rustc_hash::FxHashMap;
 
     /// Builds a task over `num_facts` nullary facts `f0..fN` with the given
@@ -553,6 +575,36 @@ mod tests {
         assert!(!HFF.estimate(&task, &task.init).is_finite());
         assert!(!HAdd.estimate(&task, &task.init).is_finite());
         assert_eq!(HFF.estimate(&reachable, &reachable.init), HValue(1.0));
+    }
+
+    /// Regression: h^FF left out the cost of reaching a conditional effect's
+    /// condition. Here `switch` adds f2 always and f1 only when f3 holds, which
+    /// needs `enable` first. The condition counts even after f2 has marked
+    /// `switch`, and `switch` itself counts once.
+    #[test]
+    fn hff_counts_the_condition_of_a_conditional_effect() {
+        let bits = |bits: &[usize]| {
+            let mut state = State::new(10);
+            state.0.extend(bits.iter().copied());
+            state
+        };
+        let mut switch = make_op(0, "switch", &[0], &[], &[2], &[], 1);
+        switch.conditional.push(CondEffect {
+            cond_pos: bits(&[3]),
+            cond_neg: bits(&[]),
+            add: bits(&[1]),
+            del: bits(&[]),
+        });
+        let enable = make_op(1, "enable", &[0], &[], &[3], &[], 5);
+        let estimate = |goal: &[usize]| {
+            let ops = vec![switch.clone(), enable.clone()];
+            let task = make_test_task(4, &[0], goal, &[], ops);
+            HFF.estimate(&task, &task.init)
+        };
+
+        assert_eq!(estimate(&[2]), HValue(1.0));
+        assert_eq!(estimate(&[1]), HValue(6.0));
+        assert_eq!(estimate(&[1, 2]), HValue(6.0));
     }
 
     /// Operators listed against the chain order need one sweep per chain link,
