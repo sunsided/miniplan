@@ -76,6 +76,7 @@
 //! ```
 
 pub mod error;
+mod finite_domain;
 pub mod ground;
 pub mod heuristic;
 pub mod lifted;

@@ -13,11 +13,12 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::fmt::Write as _;
 
 use miniplan::ground::ground;
-use miniplan::heuristic::{HFF, HMax, HZero};
+use miniplan::heuristic::{HFF, HLmCut, HMax, HZero};
 use miniplan::pddl_io::load_combined_str;
 use miniplan::plan::Plan;
 use miniplan::search::{
-    Astar, Bae, Bfs, BiDij, BibfsUc, Gbfs, Nbs, Planner, SearchLimits, SearchOutcome,
+    Astar, Bae, Bfs, BiDij, BibfsUc, Gbfs, HValue, Heuristic, Nbs, Planner, SearchLimits,
+    SearchOutcome,
 };
 use miniplan::task::{State, Task};
 use proptest::prelude::*;
@@ -359,6 +360,9 @@ fn cost_planners() -> Vec<(Box<dyn Planner>, bool)> {
         (Box::new(Nbs::new(Box::new(HZero))), true),
         (Box::new(Bae::new(Box::new(HMax))), true),
         (Box::new(Bae::new(Box::new(HZero))), true),
+        (Box::new(Astar::new(Box::new(HLmCut))), true),
+        (Box::new(Nbs::new(Box::new(HLmCut))), true),
+        (Box::new(Bae::new(Box::new(HLmCut))), true),
     ]
 }
 
@@ -550,4 +554,47 @@ fn ground_scaled_logistics(cities: usize, locations: usize, packages: usize) -> 
     let (domain, problem) = load_combined_str(&src).expect("generated task parses");
 
     ground(&domain, &problem).expect("generated task grounds")
+}
+
+/// An admissible but inconsistent heuristic: 5 in the state that holds only `f1`, else 0.
+struct Inconsistent;
+
+impl Heuristic for Inconsistent {
+    fn name(&self) -> &'static str {
+        "inconsistent"
+    }
+
+    fn estimate(&self, task: &Task, state: &State) -> HValue {
+        let holds = |name: &str| {
+            let fact = task.facts.iter().position(|fact| fact.predicate == name);
+            fact.is_some_and(|fact| state.0.contains(fact))
+        };
+
+        HValue(if holds("f1") { 5.0 } else { 0.0 })
+    }
+}
+
+/// A* expands a state again when it finds a cheaper path to it after its first expansion.
+/// The cheap path to `f2` leads through `f1`, which the heuristic holds back.
+#[test]
+fn astar_reopens_states_under_an_inconsistent_heuristic() {
+    let (domain, problem) = load_combined_str(
+        "(define (domain d) (:requirements :strips :action-costs)
+           (:predicates (f0) (f1) (f2) (f3)) (:functions (total-cost))
+           (:action detour :parameters () :precondition (f0)
+             :effect (and (not (f0)) (f1) (increase (total-cost) 1)))
+           (:action back :parameters () :precondition (f1)
+             :effect (and (not (f1)) (f2) (increase (total-cost) 1)))
+           (:action direct :parameters () :precondition (f0)
+             :effect (and (not (f0)) (f2) (increase (total-cost) 4)))
+           (:action finish :parameters () :precondition (f2)
+             :effect (and (not (f2)) (f3) (increase (total-cost) 5))))
+         (define (problem p) (:domain d) (:init (f0) (= (total-cost) 0)) (:goal (f3))
+           (:metric minimize (total-cost)))",
+    )
+    .expect("source parses");
+    let task = ground(&domain, &problem).expect("source grounds");
+
+    let plan = solve(&mut Astar::new(Box::new(Inconsistent)), &task).expect("solvable");
+    assert!((plan.cost - 7.0).abs() < 1e-9, "cost {}", plan.cost);
 }

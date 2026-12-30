@@ -20,6 +20,8 @@ rustc-hash.workspace = true
 indexmap.workspace = true
 memory-stats.workspace = true
 heuristic-search.workspace = true
+planning-heuristics.workspace = true
+sas-plus.workspace = true
 width-search.workspace = true
 
 [dev-dependencies]
