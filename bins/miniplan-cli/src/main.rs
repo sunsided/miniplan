@@ -132,7 +132,7 @@ struct SolveArgs {
     #[arg(short = 'O', long = "option", value_name = "KEY=VALUE")]
     options: Vec<String>,
 
-    /// Maximum resident memory of the process during the search, in MiB
+    /// Maximum resident memory of the process during grounding and search, in MiB
     #[arg(long, value_name = "MIB")]
     max_memory: Option<u64>,
 

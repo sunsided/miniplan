@@ -253,7 +253,7 @@ pub(crate) fn derive(
     let mut derived = Vec::new();
     for rule in &rule_set.rules {
         for bindings in &vocab.bindings(&rule.params)? {
-            vocab.check_deadline()?;
+            vocab.check_limits()?;
             if eval_gd(&rule.body, bindings, init_facts, vocab)? {
                 derived.push(Fact {
                     predicate: rule.head_name.clone(),
