@@ -34,7 +34,7 @@ struct EffectAtoms {
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a `when` condition is rejected by
-/// [`walk_goal_description`] (negated non-atom, `imply`, numeric comparison)
+/// [`walk_goal_description`] (a numeric comparison)
 /// or an effect atom by [`Vocabulary::check`].
 pub(super) fn extract_effects(
     effects: Option<&Effects>,
@@ -181,7 +181,8 @@ mod tests {
             "(define (domain w) (:requirements :adl)
                (:predicates (p) (q) (on ?x))
                (:action a :parameters ()
-                  :effect (and (when (or (p) (q)) (not (p))) (forall (?x) (not (on ?x))))))
+                  :effect (and (when (or (p) (q)) (not (p))) (forall (?x) (not (on ?x)))))
+               (:action b :parameters () :effect (q)))
              (define (problem w1) (:domain w) (:objects o1 o2) (:init (p) (on o1) (on o2))
                (:goal (not (p))))",
         )

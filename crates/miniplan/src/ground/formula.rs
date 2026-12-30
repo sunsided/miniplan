@@ -12,6 +12,7 @@ use pddl::{EqualityAtomicFormula, Typed, Variable};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
+use crate::ground::statics::Statics;
 use crate::ground::types::{Binding, typed_params, visit_bindings};
 use crate::task::{Fact, FactId, Object, State, TypeHierarchy};
 
@@ -50,6 +51,8 @@ pub(crate) struct Vocabulary<'a> {
     pub(crate) types: &'a TypeHierarchy,
     /// When grounding must stop; `None` lets it run to the end.
     deadline: Option<Instant>,
+    /// Decides static atoms inside disjunctions; `None` until the initial facts are known.
+    statics: Option<&'a Statics<'a>>,
 }
 
 impl<'a> Vocabulary<'a> {
@@ -67,6 +70,26 @@ impl<'a> Vocabulary<'a> {
             objects,
             types,
             deadline,
+            statics: None,
+        }
+    }
+
+    /// This vocabulary, with the `statics` that decide atoms inside disjunctions.
+    pub(super) fn with_statics<'b>(self, statics: &'b Statics<'b>) -> Vocabulary<'b>
+    where
+        'a: 'b,
+    {
+        Vocabulary {
+            statics: Some(statics),
+            ..self
+        }
+    }
+
+    /// Drops the decided parts of a disjunction; see [`Statics::simplify`].
+    fn simplify(&self, alternatives: Vec<LiteralSet>) -> Vec<LiteralSet> {
+        match self.statics {
+            Some(statics) => statics.simplify(alternatives),
+            None => alternatives,
         }
     }
 
@@ -208,12 +231,12 @@ impl<'a> Vocabulary<'a> {
 /// conjunction and `exists` the disjunction of its body over every binding of
 /// the quantified variables. Equalities are decided statically from the names
 /// both sides ground to: a positive equality is true when they match, a
-/// negated one when they differ.
+/// negated one when they differ. `not` moves inwards to the atoms, see
+/// [`negated`], and `(imply a b)` is `(or (not a) b)`.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] for a negated non-atomic formula, an
-/// `imply`, a numeric comparison, or an atom or equality over names that
+/// Returns [`MiniplanError::Ground`] for a numeric comparison, or an atom or equality over names that
 /// [`Vocabulary`] does not know, [`MiniplanError::Unsupported`] for a formula with too many
 /// alternatives (see [`check_product`]), and the errors of
 /// [`Vocabulary::quantified_bindings`].
@@ -245,22 +268,12 @@ pub(crate) fn walk_goal_description(
                 all.extend(walk_goal_description(g, bindings, vocab)?);
             }
 
-            Ok(all)
+            Ok(vocab.simplify(all))
         }
-        GoalDescription::Not(inner) => match inner.as_ref() {
-            GoalDescription::AtomicFormula(af)
-            | GoalDescription::Literal(Literal::AtomicFormula(af)) => {
-                walk_atomic_formula(af, false, bindings, vocab)
-            }
-            GoalDescription::Literal(Literal::NotAtomicFormula(af)) => {
-                walk_atomic_formula(af, true, bindings, vocab)
-            }
-            _ => Err(MiniplanError::Ground(
-                "negation of non-atom in goal not supported".into(),
-            )),
-        },
-        GoalDescription::Imply(_, _) => {
-            Err(MiniplanError::Ground("imply in goal not supported".into()))
+        GoalDescription::Not(inner) => walk_goal_description(&negated(inner), bindings, vocab),
+        GoalDescription::Imply(premise, conclusion) => {
+            let either = GoalDescription::Or(vec![negated(premise), (**conclusion).clone()]);
+            walk_goal_description(&either, bindings, vocab)
         }
         GoalDescription::ForAll(vars, body) => {
             let mut results = vec![LiteralSet::default()];
@@ -279,11 +292,42 @@ pub(crate) fn walk_goal_description(
                 all.extend(walk_goal_description(body, &inner, vocab)?);
             }
 
-            Ok(all)
+            Ok(vocab.simplify(all))
         }
         GoalDescription::FluentComparison(_) => Err(MiniplanError::Ground(
             "numeric comparison in goal not supported in v1".into(),
         )),
+    }
+}
+
+/// The negation of `gd`, with the `not` moved one level inwards.
+///
+/// A numeric comparison comes back unchanged. That is safe because the grounder and the
+/// lifter reject every comparison, negated or not.
+pub(crate) fn negated(gd: &GoalDescription) -> GoalDescription {
+    let not = |gd: &GoalDescription| GoalDescription::Not(Box::new(gd.clone()));
+
+    match gd {
+        GoalDescription::AtomicFormula(af)
+        | GoalDescription::Literal(Literal::AtomicFormula(af)) => {
+            GoalDescription::Literal(Literal::NotAtomicFormula(af.clone()))
+        }
+        GoalDescription::Literal(Literal::NotAtomicFormula(af)) => {
+            GoalDescription::AtomicFormula(af.clone())
+        }
+        GoalDescription::And(gds) => GoalDescription::Or(gds.iter().map(not).collect()),
+        GoalDescription::Or(gds) => GoalDescription::And(gds.iter().map(not).collect()),
+        GoalDescription::Not(inner) => (**inner).clone(),
+        GoalDescription::Imply(premise, conclusion) => {
+            GoalDescription::And(vec![(**premise).clone(), not(conclusion)])
+        }
+        GoalDescription::ForAll(vars, body) => {
+            GoalDescription::Exists(vars.clone(), Box::new(not(body)))
+        }
+        GoalDescription::Exists(vars, body) => {
+            GoalDescription::ForAll(vars.clone(), Box::new(not(body)))
+        }
+        GoalDescription::FluentComparison(_) => gd.clone(),
     }
 }
 

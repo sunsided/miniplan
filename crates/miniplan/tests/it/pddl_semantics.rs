@@ -75,7 +75,8 @@ const CASES: &[Case] = &[
         name: "disjunctive goal",
         pddl: "(define (domain d) (:requirements :strips :disjunctive-preconditions)
                  (:predicates (p) (q))
-                 (:action mq :parameters () :precondition () :effect (q)))
+                 (:action mq :parameters () :precondition () :effect (q))
+                 (:action mp :parameters () :precondition (q) :effect (p)))
                (define (problem p) (:domain d) (:init) (:goal (or (p) (q))))",
         grounded: Expected::Error("disjunctive goal"),
         lifted: Expected::Error("disjunctive goal"),
@@ -239,7 +240,8 @@ const CASES: &[Case] = &[
         pddl: "(define (domain d) (:requirements :adl)
                  (:predicates (p ?x) (q ?x) (done))
                  (:action go :parameters ()
-                   :precondition (forall (?x) (or (p ?x) (q ?x))) :effect (done)))
+                   :precondition (forall (?x) (or (p ?x) (q ?x))) :effect (done))
+                 (:action set :parameters (?x) :precondition () :effect (and (p ?x) (q ?x))))
                (define (problem p) (:domain d)
                  (:objects a b c d e f g h i j k l m n o r s t) (:init) (:goal (done)))",
         grounded: Expected::Error("alternatives"),
@@ -278,6 +280,59 @@ const CASES: &[Case] = &[
                (define (problem p) (:domain d) (:init (= (fuel) 1)) (:goal (done)))",
         grounded: Expected::Plan(&["go"]),
         lifted: Expected::Plan(&["go"]),
+    },
+    Case {
+        name: "imply over static and fluent atoms for many objects",
+        pddl: "(define (domain d) (:requirements :adl)
+                 (:predicates (needed ?x) (got ?x) (done))
+                 (:action get :parameters (?x) :precondition (needed ?x) :effect (got ?x))
+                 (:action fin :parameters ()
+                   :precondition (forall (?x) (imply (needed ?x) (got ?x))) :effect (done)))
+               (define (problem p) (:domain d)
+                 (:objects a b c e f g h i j k l m n o q r s t u v)
+                 (:init (needed c)) (:goal (done)))",
+        grounded: Expected::Plan(&["get(c)", "fin"]),
+        lifted: Expected::Error("quantified precondition"),
+    },
+    Case {
+        name: "imply with a true premise and a false conclusion",
+        pddl: "(define (domain d) (:requirements :adl) (:predicates (a) (b) (done))
+                 (:action fin :parameters () :precondition (imply (a) (b)) :effect (done))
+                 (:action noop :parameters () :precondition (b) :effect (and (a) (b))))
+               (define (problem p) (:domain d) (:init (a)) (:goal (done)))",
+        grounded: Expected::Unsolvable,
+        lifted: Expected::Unsolvable,
+    },
+    Case {
+        name: "negated conjunction",
+        pddl: "(define (domain d) (:requirements :adl) (:predicates (a) (b) (done))
+                 (:action fin :parameters () :precondition (not (and (a) (b))) :effect (done))
+                 (:action drop :parameters () :precondition (b) :effect (not (b))))
+               (define (problem p) (:domain d) (:init (a) (b)) (:goal (done)))",
+        grounded: Expected::Plan(&["drop", "fin"]),
+        lifted: Expected::Plan(&["drop", "fin"]),
+    },
+    Case {
+        name: "negated exists",
+        pddl: "(define (domain d) (:requirements :adl) (:predicates (bad ?x) (done))
+                 (:action fin :parameters () :precondition (not (exists (?x) (bad ?x)))
+                   :effect (done))
+                 (:action fix :parameters (?x) :precondition (bad ?x) :effect (not (bad ?x))))
+               (define (problem p) (:domain d) (:objects a b) (:init (bad b)) (:goal (done)))",
+        grounded: Expected::Plan(&["fix(b)", "fin"]),
+        lifted: Expected::Error("quantified precondition"),
+    },
+    Case {
+        name: "action whose cost is undefined for some arguments",
+        pddl: "(define (domain d) (:requirements :strips :action-costs)
+                 (:predicates (at ?x)) (:functions (dist ?a ?b) (total-cost))
+                 (:action go :parameters (?a ?b) :precondition (at ?a)
+                   :effect (and (not (at ?a)) (at ?b) (increase (total-cost) (dist ?a ?b)))))
+               (define (problem p) (:domain d) (:objects s m t)
+                 (:init (at s) (= (dist s m) 1) (= (dist m t) 1) (= (total-cost) 0))
+                 (:goal (at t)) (:metric minimize (total-cost)))",
+        grounded: Expected::Plan(&["go(s,m)", "go(m,t)"]),
+        lifted: Expected::Error("numeric fluent"),
     },
 ];
 

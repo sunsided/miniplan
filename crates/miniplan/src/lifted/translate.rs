@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::MiniplanError;
 use crate::ground::{
     ActionCost, Atom, Vocabulary, check_metric, check_product, combined_precondition,
-    declared_predicates, default_cost, extract_objects, extract_types, goal_literals,
+    declared_predicates, default_cost, extract_objects, extract_types, goal_literals, negated,
     objects_of_type, reject_unsupported, term_to_string, type_to_string,
 };
 use crate::lifted::state::LiftedState;
@@ -403,7 +403,7 @@ impl Scope<'_> {
     /// # Errors
     ///
     /// Returns [`MiniplanError::Unsupported`] for quantifiers and function terms, and
-    /// [`MiniplanError::Ground`] for a negated non-atom, `imply` and numeric comparisons.
+    /// [`MiniplanError::Ground`] for numeric comparisons.
     fn dnf(&self, gd: &GoalDescription) -> Result<Vec<Conjunction>, MiniplanError> {
         match gd {
             GoalDescription::AtomicFormula(af)
@@ -418,16 +418,10 @@ impl Scope<'_> {
 
                 Ok(all)
             }
-            GoalDescription::Not(inner) => match inner.as_ref() {
-                GoalDescription::AtomicFormula(af)
-                | GoalDescription::Literal(Literal::AtomicFormula(af)) => self.atomic(af, false),
-                GoalDescription::Literal(Literal::NotAtomicFormula(af)) => self.atomic(af, true),
-                _ => Err(MiniplanError::Ground(
-                    "negation of non-atom in goal not supported".into(),
-                )),
-            },
-            GoalDescription::Imply(_, _) => {
-                Err(MiniplanError::Ground("imply in goal not supported".into()))
+            GoalDescription::Not(inner) => self.dnf(&negated(inner)),
+            GoalDescription::Imply(premise, conclusion) => {
+                let either = GoalDescription::Or(vec![negated(premise), (**conclusion).clone()]);
+                self.dnf(&either)
             }
             GoalDescription::ForAll(_, _) | GoalDescription::Exists(_, _) => Err(
                 MiniplanError::Unsupported("quantified precondition in lifted planning".into()),

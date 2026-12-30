@@ -36,6 +36,7 @@ mod cost;
 mod derived;
 mod effect;
 mod formula;
+mod statics;
 mod types;
 
 pub use action::ground;
@@ -47,5 +48,5 @@ pub(crate) use action::{
     reject_unsupported,
 };
 pub(crate) use cost::{ActionCost, check_metric, default_cost};
-pub(crate) use formula::{Atom, Vocabulary, check_product, term_to_string};
+pub(crate) use formula::{Atom, Vocabulary, check_product, negated, term_to_string};
 pub(crate) use types::{extract_objects, extract_types, objects_of_type, type_to_string};
