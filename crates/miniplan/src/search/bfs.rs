@@ -6,6 +6,7 @@ use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
 use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 
 /// Breadth-first search planner.
@@ -48,6 +49,7 @@ impl Planner for Bfs {
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
+        let index = SuccessorIndex::new(task);
         let mut stats = SearchStats::default();
         let mut queue = VecDeque::new();
         let mut closed = FxHashSet::default();
@@ -65,15 +67,13 @@ impl Planner for Bfs {
                 return Ok(budget.limit_reached(stats));
             }
 
-            for op in &task.operators {
-                if state.applicable(op) {
-                    let next = state.apply(op);
-                    if closed.insert(next.clone()) {
-                        stats.nodes_generated += 1;
-                        let mut new_path = path.clone();
-                        new_path.push(op.id);
-                        queue.push_back((next, new_path));
-                    }
+            for op in index.applicable(&state) {
+                let next = state.apply(op);
+                if closed.insert(next.clone()) {
+                    stats.nodes_generated += 1;
+                    let mut new_path = path.clone();
+                    new_path.push(op.id);
+                    queue.push_back((next, new_path));
                 }
             }
         }

@@ -19,6 +19,7 @@ use crate::search::outcome::{
     Budget, ParentMap, ROOT_OP, plan_through, reject_conditional_effects,
 };
 use crate::search::regression::{Subgoal, can_regress, regress};
+use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 use crate::task::State;
 
@@ -82,6 +83,8 @@ impl Planner for BibfsUc {
 struct Search<'a> {
     /// The task being solved.
     task: &'a Task,
+    /// Finds the operators applicable in a forward state.
+    successors: SuccessorIndex<'a>,
     /// Limits and clock of this run.
     budget: Budget<'a>,
     /// Counters reported with the outcome.
@@ -102,6 +105,7 @@ impl<'a> Search<'a> {
         let goal = (task.goal_pos.clone(), task.goal_neg.clone());
         let mut search = Self {
             task,
+            successors: SuccessorIndex::new(task),
             budget,
             stats: SearchStats::default(),
             forward_queue: VecDeque::new(),
@@ -173,15 +177,13 @@ impl<'a> Search<'a> {
 
     /// Appends the not yet seen successors of `state` to `layer`, closing them.
     fn generate_forward(&mut self, state: &State, layer: &mut Vec<State>) {
-        for op in &self.task.operators {
-            if state.applicable(op) {
-                let next = state.apply(op);
-                if !self.forward_closed.contains_key(&next) {
-                    self.stats.nodes_generated += 1;
-                    self.forward_closed
-                        .insert(next.clone(), (Some(state.clone()), op.id));
-                    layer.push(next);
-                }
+        for op in self.successors.applicable(state) {
+            let next = state.apply(op);
+            if !self.forward_closed.contains_key(&next) {
+                self.stats.nodes_generated += 1;
+                self.forward_closed
+                    .insert(next.clone(), (Some(state.clone()), op.id));
+                layer.push(next);
             }
         }
     }

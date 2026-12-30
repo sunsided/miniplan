@@ -43,6 +43,7 @@ mod open_list;
 mod outcome;
 mod pop;
 mod regression;
+mod successors;
 #[cfg(test)]
 mod test_support;
 
