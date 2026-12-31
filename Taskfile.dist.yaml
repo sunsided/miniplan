@@ -325,7 +325,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, symbolic, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 
@@ -336,7 +336,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, symbolic, pop]
     vars:
       PLANNER: '{{.PLANNER | default "bfs"}}'
 
@@ -347,7 +347,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, symbolic, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 
@@ -403,7 +403,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, symbolic, pop]
     vars:
       PLANNER: '{{.PLANNER | default "bfs"}}'
 
@@ -414,7 +414,7 @@ tasks:
     requires:
       vars:
         - name: PLANNER
-          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, pop]
+          enum: [bfs, astar, gbfs, bidij, bibfs-uc, nbs, bae, symbolic, pop]
     vars:
       PLANNER: '{{.PLANNER | default "astar"}}'
 

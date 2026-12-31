@@ -86,7 +86,7 @@ mod tests {
     /// Several parts add up, with or without whitespace between them.
     #[test]
     fn parses_combined_parts() {
-        assert_eq!(parse_duration("1h30m"), Ok(Duration::from_secs(5400)));
+        assert_eq!(parse_duration("1h30m"), Ok(Duration::from_mins(90)));
         assert_eq!(
             parse_duration(" 1m 5s 10ms "),
             Ok(Duration::from_millis(65_010))

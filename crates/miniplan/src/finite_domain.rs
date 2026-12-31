@@ -1,14 +1,18 @@
-//! Encodes a grounded [`Task`] as a SAS+ task, the input of the SAS+ based heuristics.
+//! Encodes a grounded [`Task`] as a SAS+ task, the input of the SAS+ based heuristics
+//! and searches.
 //!
 //! Each variable stands for a group of facts of which at most one holds at a time. Its value
 //! is [`NONE`] if none of them holds, otherwise one more than the position of the true fact.
 
+mod changing;
 mod mutex;
 
 use rustc_hash::FxHashSet;
 use sas_plus::{Effect, Fact, Operator, State as SasState, Task as SasTask, Variable};
 
-use crate::task::{self, State, Task};
+use crate::task::{self, OpId, State, Task};
+
+pub(crate) use changing::Changing;
 
 /// The value of a variable none of whose facts holds.
 pub(crate) const NONE: u32 = 0;
@@ -21,6 +25,8 @@ pub(crate) struct Encoding {
     /// The goal may be contradictory, which [`SasTask::validate`] reports; then the grounded
     /// task has no plan either.
     pub(crate) task: SasTask,
+    /// The grounded operator for each encoded one.
+    pub(crate) operator_ids: Vec<OpId>,
     /// The assignment that stands for each fact being true, by fact index.
     fact_values: Vec<Fact>,
 }
@@ -66,6 +72,7 @@ impl Encoding {
     fn new(task: &Task, groups: Vec<Vec<usize>>) -> Self {
         let mut encoding = Self {
             fact_values: vec![Fact::new(0, NONE); task.facts.len()],
+            operator_ids: Vec::new(),
             task: SasTask {
                 variables: Vec::with_capacity(groups.len()),
                 operators: Vec::new(),
@@ -87,11 +94,11 @@ impl Encoding {
 
         encoding.task.initial = encoding.state(&task.init);
         encoding.task.goal = encoding.conditions(&task.goal_pos, &task.goal_neg);
-        encoding.task.operators = task
+        (encoding.operator_ids, encoding.task.operators) = task
             .operators
             .iter()
-            .filter_map(|op| encoding.operator(op))
-            .collect();
+            .filter_map(|op| Some((op.id, encoding.operator(op)?)))
+            .unzip();
 
         encoding
     }

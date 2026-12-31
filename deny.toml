@@ -5,7 +5,9 @@ all-features = true
 
 [advisories]
 # Advisories (vulnerable, unmaintained, yanked) fail by default; ignore entries need a reason.
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained; build-time only, through oxidd-derive (symbolic-search)" },
+]
 
 [licenses]
 # Permissive licenses plus the weak-copyleft ones this project family uses (see docs/licensing.md).

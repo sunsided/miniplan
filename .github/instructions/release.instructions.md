@@ -19,7 +19,7 @@ applyTo: "**/Cargo.toml,Cargo.lock,deny.toml,REUSE.toml,release-plz.toml,.github
   The workspace path dependency on `miniplan` carries a `version`.
 - New dependencies must pass `cargo deny check`: allowed licenses, no advisories, no git or
   unknown-registry sources. Advisory ignores need an `id`, a `reason` and maintainer approval.
-- `rust-version` (1.88) is a signal, not a contract. Raising it is allowed when a dependency
+- `rust-version` (1.91) is a signal, not a contract. Raising it is allowed when a dependency
   or feature benefits. It needs a minor release and a changelog note, never a patch release.
 - release-plz runs in git-only mode: it tags and creates GitHub Releases.
   `publish-crates-io.yml` publishes from the tag in the `crates-io` environment via trusted

@@ -85,6 +85,8 @@ mod limits;
 pub mod pddl_io;
 pub mod plan;
 pub mod proof;
+#[cfg(test)]
+mod random_task;
 pub mod search;
 pub mod task;
 
