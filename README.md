@@ -168,7 +168,7 @@ Available heuristics:
 | `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `symbolic`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`, or `scp` and `lmcut` for `astar`, `gbfs`, `nbs` and `bae`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
-| `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`); `symbolic` cannot be interrupted while it builds or expands large decision diagrams, so it can overrun this by far |
+| `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`); `symbolic` can overrun this by seconds while it works on very large decision diagrams |
 | `--max-nodes` | — | Maximum nodes to expand |
 | `--max-memory` | — | Maximum resident memory of the process during grounding and search, in MiB (checked throughout grounding and every 256 expansions; setting up a heuristic is not covered; `symbolic` limits its decision diagrams instead) |
 | `-o, --output` | `-` | Output file (`-` for stdout) |
