@@ -17,6 +17,7 @@ categories = ["algorithms", "artificial-intelligence", "science"]
 anyhow = "1"
 assert_cmd = "2"
 clap = { version = "4", features = ["derive"] }
+decoupled-search = { version = "0.4", features = ["lm-cut"] }
 fixedbitset = "0.5"
 heuristic-search = "0.5"
 indexmap = "2"

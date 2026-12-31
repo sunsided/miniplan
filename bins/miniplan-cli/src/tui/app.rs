@@ -280,12 +280,13 @@ pub struct HitAreas {
     pub modal: Option<Rect>,
 }
 
-/// Planners that search without a heuristic; selecting one disables the heuristic row.
+/// Planners without a choice of heuristic; selecting one disables the heuristic row.
 const BLIND_PLANNERS: &[&str] = &[
     "bfs",
     "bibfs-uc",
     "bidij",
     "symbolic",
+    "decoupled",
     "lifted-bfs",
     "lifted-iw",
     "lifted-siw",

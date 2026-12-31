@@ -15,6 +15,7 @@ readme = "../../README.md"
 [dependencies]
 pddl.workspace = true
 thiserror.workspace = true
+decoupled-search.workspace = true
 fixedbitset.workspace = true
 rustc-hash.workspace = true
 indexmap.workspace = true
