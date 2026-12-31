@@ -274,7 +274,8 @@ pub struct Operator {
 
 /// A rule for a derived fact: `head` holds if the facts of `pos` do and those of `neg` do not.
 ///
-/// A derived fact holds only if one of its axioms makes it hold. No operator changes it.
+/// A derived fact holds only if one of its axioms makes it hold. No operator may add or delete
+/// it: [`Task::successor`] overwrites the value, but heuristics would count on the effect.
 #[derive(Debug, Clone)]
 pub struct Axiom {
     /// The derived fact.
