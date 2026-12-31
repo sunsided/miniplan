@@ -1,9 +1,12 @@
-//! Builders for small hand-written tasks used by the planner unit tests.
+//! Small hand-written tasks and shared checks for the planner unit tests.
+
+use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 
+use crate::heuristic::HZero;
 use crate::plan::Plan;
-use crate::search::{SearchOutcome, SearchStats};
+use crate::search::{Astar, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{Fact, FactId, OpId, Operator, State, Task, TaskMeta, TypeHierarchy};
 
 /// Number of fact slots in the states built by [`make_op`]. Large enough for every test task.
@@ -90,4 +93,73 @@ pub(super) fn expect_plan(outcome: SearchOutcome) -> (Plan, SearchStats) {
     };
 
     (plan, stats)
+}
+
+/// Checks that `planner` ends without an answer when the time, node or memory budget is used
+/// up, and finds the plan without limits.
+///
+/// # Panics
+///
+/// Panics if it does not, or if `planner` rejects the task.
+pub(super) fn check_limits(planner: &mut dyn Planner) {
+    let ops = vec![
+        make_op(0, "first", &[0], &[], &[1], &[0], 1),
+        make_op(1, "second", &[1], &[], &[2], &[1], 1),
+    ];
+    let task = make_test_task(10, &[0], &[2], &[], ops);
+    let none = SearchLimits::default();
+    let limits = [
+        SearchLimits {
+            time_budget: Some(Duration::ZERO),
+            ..none.clone()
+        },
+        SearchLimits {
+            node_budget: Some(0),
+            ..none.clone()
+        },
+        SearchLimits {
+            memory_mb: Some(0),
+            ..none.clone()
+        },
+    ];
+
+    for limits in limits {
+        let outcome = planner.solve(&task, &limits).expect("supported");
+        assert!(
+            matches!(outcome, SearchOutcome::LimitReached(_)),
+            "{limits:?}: {outcome:?}"
+        );
+    }
+
+    let outcome = planner.solve(&task, &none).expect("supported");
+    assert!(matches!(outcome, SearchOutcome::Plan(plan, _) if plan.len() == 2));
+}
+
+/// Checks that `planner` finds a valid plan for `task` of the same cost as blind A*, or
+/// agrees that there is none.
+///
+/// # Panics
+///
+/// Panics if it does not, or if a planner rejects the task.
+pub(super) fn check_against_blind_search(planner: &mut dyn Planner, task: &Task) {
+    let limits = SearchLimits::default();
+    let blind = Astar::new(Box::new(HZero))
+        .solve(task, &limits)
+        .expect("supported");
+    let outcome = planner.solve(task, &limits).expect("supported");
+
+    match (blind, outcome) {
+        (SearchOutcome::Unsolvable(_), SearchOutcome::Unsolvable(_)) => {}
+        (SearchOutcome::Plan(cheapest, _), SearchOutcome::Plan(plan, _)) => {
+            assert_eq!(cheapest.cost.to_bits(), plan.cost.to_bits());
+            let mut state = task.init.clone();
+            for step in &plan.steps {
+                let op = &task.operators[step.op_id.expect("grounded").0];
+                assert!(state.applicable(op));
+                state = state.apply(op);
+            }
+            assert!(state.satisfies(&task.goal_pos, &task.goal_neg));
+        }
+        (blind, outcome) => panic!("{blind:?} but {outcome:?}"),
+    }
 }

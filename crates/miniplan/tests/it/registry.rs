@@ -12,7 +12,7 @@ use miniplan::search::{
 use miniplan::task::Task;
 
 /// Every built-in grounded planner kind.
-const KINDS: [PlannerKind; 9] = [
+const KINDS: [PlannerKind; 10] = [
     PlannerKind::Bfs,
     PlannerKind::Astar,
     PlannerKind::Gbfs,
@@ -21,6 +21,7 @@ const KINDS: [PlannerKind; 9] = [
     PlannerKind::Nbs,
     PlannerKind::Bae,
     PlannerKind::Symbolic,
+    PlannerKind::Decoupled,
     PlannerKind::Pop,
 ];
 

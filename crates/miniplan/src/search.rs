@@ -35,6 +35,7 @@ mod bae;
 mod bfs;
 mod bibfs_uc;
 mod bidij;
+mod decoupled;
 mod gbfs;
 mod lifted;
 mod meet;
@@ -64,6 +65,7 @@ pub use bae::Bae;
 pub use bfs::Bfs;
 pub use bibfs_uc::BibfsUc;
 pub use bidij::BiDij;
+pub use decoupled::Decoupled;
 pub use gbfs::Gbfs;
 pub use lifted::{LiftedAlgorithm, LiftedHeuristic, LiftedSearch, LiftedWidth, WidthAlgorithm};
 pub use nbs::Nbs;
@@ -400,6 +402,12 @@ impl Registry {
         });
 
         self.register_planner(RegisteredPlanner {
+            name: "decoupled",
+            description: "Decoupled A* search with the LM-cut heuristic",
+            factory: std::sync::Arc::new(|_cfg| Ok(Box::new(Decoupled))),
+        });
+
+        self.register_planner(RegisteredPlanner {
             name: "pop",
             description: "Partial-order causal-link planner (plan-space search)",
             factory: std::sync::Arc::new(|cfg| {
@@ -722,6 +730,8 @@ pub enum PlannerKind {
     LiftedSiw,
     /// Lifted best-first width search BFWS(f5) (no grounding).
     LiftedBfws,
+    /// Decoupled A* search with the LM-cut heuristic.
+    Decoupled,
 }
 
 impl std::fmt::Display for PlannerKind {
@@ -749,7 +759,7 @@ impl std::str::FromStr for PlannerKind {
 
 impl PlannerKind {
     /// Every planner kind, grounded ones first.
-    pub const ALL: [PlannerKind; 15] = [
+    pub const ALL: [PlannerKind; 16] = [
         PlannerKind::Bfs,
         PlannerKind::Astar,
         PlannerKind::Gbfs,
@@ -758,6 +768,7 @@ impl PlannerKind {
         PlannerKind::Nbs,
         PlannerKind::Bae,
         PlannerKind::Symbolic,
+        PlannerKind::Decoupled,
         PlannerKind::Pop,
         PlannerKind::LiftedBfs,
         PlannerKind::LiftedGbfs,
@@ -779,6 +790,7 @@ impl PlannerKind {
             PlannerKind::Nbs => "nbs",
             PlannerKind::Bae => "bae",
             PlannerKind::Symbolic => "symbolic",
+            PlannerKind::Decoupled => "decoupled",
             PlannerKind::Pop => "pop",
             PlannerKind::LiftedBfs => "lifted-bfs",
             PlannerKind::LiftedGbfs => "lifted-gbfs",

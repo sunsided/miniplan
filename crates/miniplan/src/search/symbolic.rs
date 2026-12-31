@@ -30,9 +30,9 @@ const GROWTH: usize = 4;
 ///
 /// # Limits
 ///
-/// The time budget covers all the work, but it is only checked between expansions. Building
-/// the diagrams of a large task and expanding a large set cannot be interrupted, so the
-/// planner can overrun the budget by far. [`SearchLimits::node_budget`] counts
+/// The time budget is checked before every operation on decision diagrams. A single operation
+/// is not interrupted, so a search on very large diagrams can overrun the budget by seconds.
+/// [`SearchLimits::node_budget`] counts
 /// expansions of sets, and [`SearchLimits::memory_mb`] limits the size of the decision
 /// diagrams. [`SearchStats::nodes_expanded`] stays 0.
 ///
@@ -78,7 +78,7 @@ impl Planner for Symbolic {
                 Ok(budget.plan(plan_from_ops(&ops, task), stats))
             }
             Ok(None) => Ok(budget.unsolvable(stats)),
-            Err(Error::BudgetExhausted { .. } | Error::OutOfMemory) => {
+            Err(Error::BudgetExhausted { .. } | Error::OutOfMemory | Error::Stopped) => {
                 Ok(budget.limit_reached(stats))
             }
             Err(error) => {
@@ -95,8 +95,8 @@ impl Planner for Symbolic {
 /// # Errors
 ///
 /// Returns [`Error::OutOfMemory`] if the largest table within `limits` is too small,
-/// [`Error::BudgetExhausted`] once the time or node budget is used up, and the errors of
-/// [`SymbolicTask::new`].
+/// [`Error::Stopped`] once the time budget is used up, [`Error::BudgetExhausted`] once the
+/// node budget is, and the errors of [`SymbolicTask::new`].
 fn search(
     task: &SasTask,
     limits: &SearchLimits,
@@ -111,7 +111,7 @@ fn search(
     loop {
         config.node_capacity = config.node_capacity.min(largest);
         config.cache_capacity = config.node_capacity / 4;
-        // The crate would retry by itself, but with the whole time budget each time.
+        // The crate would retry by itself, but with the whole node budget each time.
         config.max_node_capacity = config.node_capacity;
 
         // Without these two limits, the search never turns to abstractions. They cost more
@@ -120,13 +120,12 @@ fn search(
             frontier_node_limit: usize::MAX,
             abstract_node_limit: usize::MAX,
             max_expansions: limits.node_budget,
-            time_limit: limits
-                .time_budget
-                .map(|time| time.saturating_sub(start.elapsed())),
             ..SymbaConfig::default()
         };
-        let result =
-            SymbolicTask::new(task, config).and_then(|symbolic| symbolic.symba_with(&uniform_cost));
+        let time_budget = limits.time_budget;
+        let out_of_time = move || time_budget.is_some_and(|time| start.elapsed() >= time);
+        let result = SymbolicTask::new_until(task, config, out_of_time)
+            .and_then(|symbolic| symbolic.symba_with(&uniform_cost));
 
         if result != Err(Error::OutOfMemory) || config.node_capacity == largest {
             return result;
@@ -148,75 +147,23 @@ fn largest_table(limits: &SearchLimits) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use proptest::prelude::*;
 
     use super::*;
-    use crate::heuristic::HZero;
     use crate::random_task::random_task;
-    use crate::search::Astar;
-    use crate::search::test_support::{make_op, make_test_task};
+    use crate::search::test_support::{check_against_blind_search, check_limits};
 
     /// A used-up budget of any kind ends the search without an answer.
     #[test]
     fn stops_at_every_limit() {
-        let ops = vec![
-            make_op(0, "first", &[0], &[], &[1], &[0], 1),
-            make_op(1, "second", &[1], &[], &[2], &[1], 1),
-        ];
-        let task = make_test_task(10, &[0], &[2], &[], ops);
-        let none = SearchLimits::default();
-        let limits = [
-            SearchLimits {
-                time_budget: Some(Duration::ZERO),
-                ..none.clone()
-            },
-            SearchLimits {
-                node_budget: Some(0),
-                ..none.clone()
-            },
-            SearchLimits {
-                memory_mb: Some(0),
-                ..none.clone()
-            },
-        ];
-
-        for limits in limits {
-            let outcome = Symbolic.solve(&task, &limits).expect("supported");
-            assert!(
-                matches!(outcome, SearchOutcome::LimitReached(_)),
-                "{limits:?}: {outcome:?}"
-            );
-        }
-
-        let outcome = Symbolic.solve(&task, &none).expect("supported");
-        assert!(matches!(outcome, SearchOutcome::Plan(plan, _) if plan.len() == 2));
+        check_limits(&mut Symbolic);
     }
 
     proptest! {
-        /// Finds a plan of the same cost as blind A*, or agrees that there is none. The tasks
-        /// have conditional effects, negative conditions, free operators and constant facts.
+        /// Finds a plan of the same cost as blind A*, or agrees that there is none.
         #[test]
         fn agrees_with_blind_search(task in random_task()) {
-            let limits = SearchLimits::default();
-            let blind = Astar::new(Box::new(HZero)).solve(&task, &limits).expect("supported");
-            let symbolic = Symbolic.solve(&task, &limits).expect("supported");
-
-            match (blind, symbolic) {
-                (SearchOutcome::Unsolvable(_), SearchOutcome::Unsolvable(_)) => {}
-                (SearchOutcome::Plan(cheapest, _), SearchOutcome::Plan(plan, _)) => {
-                    prop_assert_eq!(cheapest.cost.to_bits(), plan.cost.to_bits());
-                    let mut state = task.init.clone();
-                    for step in &plan.steps {
-                        let op = &task.operators[step.op_id.expect("grounded").0];
-                        prop_assert!(state.applicable(op));
-                        state = state.apply(op);
-                    }
-                    prop_assert!(state.satisfies(&task.goal_pos, &task.goal_neg));
-                }
-                (blind, symbolic) => prop_assert!(false, "{:?} but {:?}", blind, symbolic),
-            }
+            check_against_blind_search(&mut Symbolic, &task);
         }
     }
 }

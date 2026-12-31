@@ -34,6 +34,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
   - `gbfs` — greedy best-first search (fast, non-optimal)
   - `bidij` — bidirectional Dijkstra (cost-aware, optimal)
   - `symbolic` — symbolic bidirectional uniform-cost search on decision diagrams (optimal)
+  - `decoupled` — A* with LM-cut that searches independent parts of a task separately, such as the packages of a transport task (optimal)
   - `bibfs-uc` — bidirectional BFS (fewest steps; ignores action costs)
   - `nbs` — Near-Optimal Bidirectional Search (heuristic-guided, non-optimal with HFF)
   - `bae` — Bidirectional A* with Error / BAE* (heuristic-guided, non-optimal with HFF)
@@ -125,6 +126,7 @@ Available planners:
   bfs          Breadth-first search
   bibfs-uc     Bidirectional BFS (uniform-cost, not cost-aware)
   bidij        Bidirectional Dijkstra (cost-aware)
+  decoupled    Decoupled A* search with the LM-cut heuristic
   gbfs         Greedy best-first search
   nbs          Near-Optimal Bidirectional Search (Chen et al. 2017)
   pop          Partial-order causal-link planner (plan-space search)
@@ -165,10 +167,10 @@ Available heuristics:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `symbolic`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
+| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `symbolic`, `decoupled`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`, or `scp` and `lmcut` for `astar`, `gbfs`, `nbs` and `bae`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
-| `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`); `symbolic` cannot be interrupted while it builds or expands large decision diagrams, so it can overrun this by far |
+| `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`); `symbolic` can overrun this by seconds while it works on very large decision diagrams |
 | `--max-nodes` | — | Maximum nodes to expand |
 | `--max-memory` | — | Maximum resident memory of the process during grounding and search, in MiB (checked throughout grounding and every 256 expansions; setting up a heuristic is not covered; `symbolic` limits its decision diagrams instead) |
 | `-o, --output` | `-` | Output file (`-` for stdout) |
@@ -422,12 +424,12 @@ Taskfile.dist.yaml       Task definitions
 
 ## Roadmap
 
-- More optimal planning: decoupled search, portfolio
+- More optimal planning: portfolio
 - More PDDL coverage: numeric fluents and durative actions
 
 ## MSRV
 
-The minimum supported Rust version is **1.91** (`symbolic-search`). It is a signal, not a contract:
+The minimum supported Rust version is **1.91** (`symbolic-search` and `decoupled-search`). It is a signal, not a contract:
 it may rise in a minor release when a dependency or a language feature needs it, and the
 changelog says so.
 

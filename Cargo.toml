@@ -17,6 +17,7 @@ categories = ["algorithms", "artificial-intelligence", "science"]
 anyhow = "1"
 assert_cmd = "2"
 clap = { version = "4", features = ["derive"] }
+decoupled-search = { version = "0.4", features = ["lm-cut"] }
 fixedbitset = "0.5"
 heuristic-search = "0.5"
 indexmap = "2"
@@ -32,7 +33,7 @@ criterion = "0.8.2"
 rustc-hash = "2"
 sas-plus = { version = "0.2", default-features = false }
 serde_json = "1"
-symbolic-search = "0.1.2"
+symbolic-search = "0.2"
 tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
