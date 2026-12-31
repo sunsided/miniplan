@@ -47,20 +47,21 @@ fn symbolic(
 }
 
 /// Three optimal planners at the same time, each on its own thread: A* with
-/// [`HScp`], [`Symbolic`] and [`Decoupled`].
+/// [`HScp`], which is admissible, [`Symbolic`] and [`Decoupled`].
 ///
 /// Returns the first plan or proof that there is none. Which planner is strong depends on the
 /// task, so together they solve more tasks than each alone, but use three cores and more
-/// memory. Plans are optimal; which of several cheapest plans is returned can differ between
-/// runs.
+/// memory. All three always run, even if fewer cores are free. Plans are optimal; which of
+/// several cheapest plans is returned can differ between runs.
 ///
 /// # Limits
 ///
 /// The time budget is exact: the portfolio returns once it is used up. The planners that are
 /// still running then, or when another planner has answered, are told to stop. They do so in
-/// the background, possibly seconds later. [`SearchLimits::node_budget`] applies to
-/// each planner. All planners share [`SearchLimits::memory_mb`]. [`SearchStats`] counts the
-/// work of the planner that answered.
+/// the background, possibly seconds later. [`SearchLimits::node_budget`] applies to each
+/// planner, which counts its own expansions: of states, of sets of states ([`Symbolic`]) or of
+/// decoupled states ([`Decoupled`]). All planners share [`SearchLimits::memory_mb`].
+/// [`SearchStats`] counts the work of the planner that answered.
 ///
 /// # Examples
 ///
