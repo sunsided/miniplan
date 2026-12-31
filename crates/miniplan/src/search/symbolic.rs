@@ -15,6 +15,10 @@ use crate::task::{OpId, Task};
 /// and its share of the operation cache.
 const NODE_BYTES: u64 = 64;
 
+/// Operators of equal cost are merged into diagrams of up to this many nodes. More merging
+/// makes expansions faster, but building the diagrams much slower.
+const MERGED_NODES: usize = 1000;
+
 /// How much the node table grows when it is full.
 const GROWTH: usize = 4;
 
@@ -26,8 +30,9 @@ const GROWTH: usize = 4;
 ///
 /// # Limits
 ///
-/// The time budget is checked between expansions. One expansion of a large set can take
-/// several seconds, so a search can overrun it. [`SearchLimits::node_budget`] counts
+/// The time budget covers all the work, but it is only checked between expansions. Building
+/// the diagrams of a large task and expanding a large set cannot be interrupted, so the
+/// planner can overrun the budget by far. [`SearchLimits::node_budget`] counts
 /// expansions of sets, and [`SearchLimits::memory_mb`] limits the size of the decision
 /// diagrams. [`SearchStats::nodes_expanded`] stays 0.
 ///
@@ -97,7 +102,10 @@ fn search(
     limits: &SearchLimits,
     start: Instant,
 ) -> Result<Option<Solution>, Error> {
-    let mut config = Config::for_task(task);
+    let mut config = Config {
+        merge_node_limit: MERGED_NODES,
+        ..Config::for_task(task)
+    };
     let largest = largest_table(limits).min(config.max_node_capacity);
 
     loop {
