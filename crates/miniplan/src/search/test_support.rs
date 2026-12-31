@@ -46,6 +46,7 @@ pub(super) fn make_test_task(
         facts,
         fact_index,
         operators,
+        axioms: vec![],
         init: state_of(init_bits, num_facts),
         goal_pos: state_of(goal_pos_bits, num_facts),
         goal_neg: state_of(goal_neg_bits, num_facts),
@@ -156,7 +157,7 @@ pub(super) fn check_against_blind_search(planner: &mut dyn Planner, task: &Task)
             for step in &plan.steps {
                 let op = &task.operators[step.op_id.expect("grounded").0];
                 assert!(state.applicable(op));
-                state = state.apply(op);
+                state = task.successor(&state, op);
             }
             assert!(state.satisfies(&task.goal_pos, &task.goal_neg));
         }

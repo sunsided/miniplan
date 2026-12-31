@@ -1,11 +1,13 @@
 //! Random grounded tasks for property tests, with negative preconditions, conditional effects
-//! and free operators.
+//! and free operators, and optionally derived facts.
 
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::task::{CondEffect, Fact, OpId, Operator, State, Task, TaskMeta, TypeHierarchy};
+use crate::task::{
+    Axiom, CondEffect, Fact, FactId, OpId, Operator, State, Task, TaskMeta, TypeHierarchy,
+};
 
 /// Number of facts in the generated tasks.
 const FACTS: usize = 6;
@@ -70,6 +72,7 @@ pub(crate) fn random_task() -> impl Strategy<Value = Task> {
                 facts: facts.collect(),
                 fact_index: FxHashMap::default(),
                 operators,
+                axioms: vec![],
                 init,
                 goal_pos,
                 goal_neg,
@@ -83,4 +86,78 @@ pub(crate) fn random_task() -> impl Strategy<Value = Task> {
             }
         },
     )
+}
+
+/// The number of derived facts in [`random_task_with_axioms`]. They come after the others, and
+/// fact `FACTS + i` is in layer `i / 2`.
+const DERIVED: usize = 4;
+
+/// Strategy for a task of [`random_task`] with derived facts that its operators and goal need,
+/// and rules that depend on each other.
+pub(crate) fn random_task_with_axioms() -> impl Strategy<Value = Task> {
+    let needed = btree_set(0..DERIVED, 0..=2);
+    (random_task(), vec(axiom(), 1..=8), vec(needed, 14)).prop_map(|(mut task, axioms, needed)| {
+        task.axioms = axioms;
+        task.axioms.sort_by_key(|axiom| axiom.layer);
+        for derived in 0..DERIVED {
+            let fact = Fact {
+                predicate: format!("d{derived}"),
+                args: vec![],
+            };
+            task.facts.push(fact);
+        }
+
+        let mut needed = needed.into_iter();
+        let mut need = |state: &mut State| {
+            state.0.grow(FACTS + DERIVED);
+            for derived in needed.next().into_iter().flatten().take(1) {
+                state.0.insert(FACTS + derived);
+            }
+        };
+        need(&mut task.goal_pos);
+        need(&mut task.goal_neg);
+        for op in &mut task.operators {
+            need(&mut op.pre_pos);
+            need(&mut op.pre_neg);
+            for cond in &mut op.conditional {
+                need(&mut cond.cond_pos);
+                need(&mut cond.cond_neg);
+                cond.add.0.grow(FACTS + DERIVED);
+                cond.del.0.grow(FACTS + DERIVED);
+            }
+            op.add.0.grow(FACTS + DERIVED);
+            op.del.0.grow(FACTS + DERIVED);
+        }
+
+        let mut init = task.init.clone();
+        init.0.grow(FACTS + DERIVED);
+        task.derive(&mut init);
+        task.init = init;
+
+        task
+    })
+}
+
+/// Strategy for an axiom of a random derived fact. It needs facts of its own layer or lower
+/// ones, and rules out facts of lower layers.
+fn axiom() -> impl Strategy<Value = Axiom> {
+    (0..DERIVED).prop_flat_map(|derived| {
+        let layer = derived / 2;
+        let pos = btree_set(0..FACTS + 2 * (layer + 1), 0..=2);
+        let neg = btree_set(0..FACTS + 2 * layer, 0..=1);
+        (pos, neg).prop_map(move |(pos, neg)| {
+            let state = |facts| {
+                let mut state = State::new(FACTS + DERIVED);
+                state.0.extend::<std::collections::BTreeSet<usize>>(facts);
+
+                state
+            };
+            Axiom {
+                head: FactId(FACTS + derived),
+                pos: state(pos),
+                neg: state(neg),
+                layer,
+            }
+        })
+    })
 }

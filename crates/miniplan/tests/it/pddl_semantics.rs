@@ -142,6 +142,67 @@ const CASES: &[Case] = &[
         lifted: Expected::Error("derived predicate"),
     },
     Case {
+        name: "recursive derived predicate that actions change",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (source ?x) (line ?x ?y) (closed ?x ?y))
+                 (:derived (fed ?x) (or (source ?x)
+                   (exists (?y) (and (fed ?y) (line ?y ?x) (closed ?y ?x)))))
+                 (:action close :parameters (?x ?y) :precondition (and (fed ?x) (line ?x ?y))
+                   :effect (closed ?x ?y)))
+               (define (problem p) (:domain d) (:objects a b c)
+                 (:init (source a) (line a b) (line b c) (line c a)) (:goal (fed c)))",
+        grounded: Expected::Plan(&["close(a,b)", "close(b,c)"]),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "derived predicates lose their support",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (source ?x) (line ?x ?y) (closed ?x ?y) (off))
+                 (:derived (dark ?x) (not (fed ?x)))
+                 (:derived (fed ?x) (or (source ?x)
+                   (exists (?y) (and (fed ?y) (line ?y ?x) (closed ?y ?x)))))
+                 (:action open :parameters (?x ?y) :precondition (fed ?y)
+                   :effect (not (closed ?x ?y)))
+                 (:action finish :parameters () :precondition (dark b) :effect (off)))
+               (define (problem p) (:domain d) (:objects a b c)
+                 (:init (source a) (line a b) (line b c) (line c b) (closed a b) (closed b c)
+                   (closed c b))
+                 (:goal (and (off) (dark c) (not (fed b)))))",
+        grounded: Expected::Plan(&["open(a,b)", "finish"]),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "derived predicate that depends on its own negation",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (a))
+                 (:derived (p) (or (a) (q)))
+                 (:derived (q) (not (p)))
+                 (:action go :parameters () :precondition (p) :effect (a)))
+               (define (problem p) (:domain d) (:init) (:goal (a)))",
+        grounded: Expected::Error("own negation"),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "derived predicate in init",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (a))
+                 (:derived (p) (a))
+                 (:action go :parameters () :precondition (p) :effect (a)))
+               (define (problem p) (:domain d) (:init (p)) (:goal (a)))",
+        grounded: Expected::Error("`:init` sets the derived predicate `p`"),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
+        name: "derived predicate in an effect",
+        pddl: "(define (domain d) (:requirements :strips :derived-predicates)
+                 (:predicates (a))
+                 (:derived (p) (a))
+                 (:action go :parameters () :precondition () :effect (p)))
+               (define (problem p) (:domain d) (:init) (:goal (a)))",
+        grounded: Expected::Error("appears in action effects"),
+        lifted: Expected::Error("derived predicate"),
+    },
+    Case {
         name: "metric over another fluent",
         pddl: "(define (domain d) (:requirements :strips :numeric-fluents)
                  (:predicates (done)) (:functions (cost))

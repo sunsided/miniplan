@@ -1,13 +1,16 @@
-//! Derived predicates (`:derived`) with static bodies.
+//! Derived predicates (`:derived`): their dependencies, and the values of static ones.
 //!
-//! Only single-layer, non-recursive rules whose bodies mention no fluent
-//! (action-modified) predicate are supported. Their truth never changes during
-//! search, so each rule is evaluated once against the initial state and the
-//! resulting facts are added to it.
+//! A derived predicate is static if no action can change its value, directly or through
+//! other derived predicates. Such rules are evaluated once and their facts are added to the
+//! initial state. The other rules become axioms (see [`crate::ground::axiom`]).
+//!
+//! Rules may depend on each other and on themselves, but not through a negation in a cycle:
+//! that has no unique meaning. Predicates are sorted into layers, so that a rule only negates
+//! predicates of lower layers.
 
 use pddl::{AtomicFormula, ConditionalEffect, EffectCondition, Effects, PrimitiveEffect};
 use pddl::{DerivedPredicate, Domain, GoalDescription, Literal, StructureDef, Term};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
 use crate::ground::formula::{Vocabulary, ground_atom};
@@ -21,15 +24,21 @@ pub(crate) struct DerivedRule {
     pub head_name: String,
     /// Head parameters as `(variable, type name)` pairs, in declaration order.
     pub params: Vec<(String, String)>,
-    /// Rule body; refers only to static predicates.
+    /// Rule body.
     pub body: GoalDescription,
+    /// The layer of the predicate. Predicates that the body negates have a lower one.
+    pub layer: usize,
+    /// Whether no action can change the predicate.
+    pub is_static: bool,
 }
 
 /// All derived rules of a domain, validated by [`collect`].
 #[derive(Debug)]
 pub(crate) struct DerivedRuleSet {
-    /// Rules in declaration order.
+    /// Rules by layer, in declaration order within one.
     pub rules: Vec<DerivedRule>,
+    /// Predicates that actions change, directly or through derived predicates.
+    pub changing: FxHashSet<String>,
 }
 
 /// Collects and validates the domain's derived predicate rules.
@@ -37,19 +46,35 @@ pub(crate) struct DerivedRuleSet {
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a derived predicate appears in an
-/// action effect, or its body references itself, another derived predicate, or
-/// a fluent predicate.
+/// action effect or depends on its own negation, and the error of
+/// [`typed_params`] for the parameters of a rule.
 pub(crate) fn collect(domain: &Domain) -> Result<DerivedRuleSet, MiniplanError> {
-    let fluent_names = extract_fluent_names(domain);
-    let derived_head_names: FxHashSet<String> = derived_predicates(domain)
-        .map(|dp| dp.predicate().predicate().to_string())
-        .collect();
+    let mut changing = extract_fluent_names(domain);
+    let mut rules = Vec::new();
+    for dp in derived_predicates(domain) {
+        let head = dp.predicate();
+        let head_name = head.predicate().to_string();
+        if changing.contains(&head_name) {
+            return Err(MiniplanError::Ground(format!(
+                "derived predicate `{head_name}` appears in action effects"
+            )));
+        }
 
-    let rules = derived_predicates(domain)
-        .map(|dp| validate_rule(dp, &fluent_names, &derived_head_names))
-        .collect::<Result<_, _>>()?;
+        rules.push(DerivedRule {
+            params: typed_params(head.variables())?,
+            head_name,
+            body: dp.expression().clone(),
+            layer: 0,
+            is_static: true,
+        });
+    }
 
-    Ok(DerivedRuleSet { rules })
+    let references: Vec<Vec<Reference>> = rules.iter().map(|rule| references(&rule.body)).collect();
+    assign_layers(&mut rules, &references)?;
+    mark_changing(&mut rules, &references, &mut changing);
+    rules.sort_by_key(|rule| rule.layer);
+
+    Ok(DerivedRuleSet { rules, changing })
 }
 
 /// Iterates over the `:derived` definitions of the domain in declaration order.
@@ -63,81 +88,76 @@ fn derived_predicates(domain: &Domain) -> impl Iterator<Item = &DerivedPredicate
     })
 }
 
-/// Checks one derived predicate against the supported fragment and converts it
-/// into a [`DerivedRule`].
+/// Gives every predicate the lowest layer that is at least as high as those of the predicates
+/// it depends on, and higher than those it negates.
+///
+/// `references` holds the predicates in the body of each rule.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] when the head is a fluent, or the body
-/// references the head itself, another derived predicate, or a fluent, and the
-/// error of [`typed_params`] for the head's parameters.
-fn validate_rule(
-    dp: &DerivedPredicate,
-    fluent_names: &FxHashSet<String>,
-    derived_head_names: &FxHashSet<String>,
-) -> Result<DerivedRule, MiniplanError> {
-    let head = dp.predicate();
-    let head_name = head.predicate().to_string();
-
-    if fluent_names.contains(&head_name) {
-        return Err(MiniplanError::Ground(format!(
-            "derived predicate `{head_name}` appears in action effects; derived predicates cannot be fluents"
-        )));
-    }
-
-    let body = dp.expression();
-    let body_pred_names = collect_pred_names_in_gd(body);
-    check_body_references(
-        &head_name,
-        &body_pred_names,
-        fluent_names,
-        derived_head_names,
-    )?;
-
-    Ok(DerivedRule {
-        params: typed_params(head.variables())?,
-        head_name,
-        body: body.clone(),
-    })
-}
-
-/// Rejects bodies that reference the head itself, another derived predicate,
-/// or a fluent predicate, checked in that order.
-///
-/// # Errors
-///
-/// Returns [`MiniplanError::Ground`] naming the first offending predicate.
-fn check_body_references(
-    head_name: &str,
-    body_pred_names: &FxHashSet<String>,
-    fluent_names: &FxHashSet<String>,
-    derived_head_names: &FxHashSet<String>,
+/// Returns [`MiniplanError::Ground`] if there is no such layer, because a predicate depends on
+/// its own negation.
+fn assign_layers(
+    rules: &mut [DerivedRule],
+    references: &[Vec<Reference>],
 ) -> Result<(), MiniplanError> {
-    if body_pred_names.contains(head_name) {
-        return Err(MiniplanError::Ground(format!(
-            "derived predicate `{head_name}` references itself; recursive derived predicates are not supported"
-        )));
+    let mut layers: FxHashMap<String, usize> = rules
+        .iter()
+        .map(|rule| (rule.head_name.clone(), 0))
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (rule, references) in rules.iter().zip(references) {
+            let needed = references.iter().filter_map(|reference| {
+                let layer = layers.get(&reference.predicate)?;
+                Some(layer + usize::from(reference.negated))
+            });
+            let needed = needed.max().unwrap_or(0);
+            // Without such a cycle, no chain of negations is longer than the predicates.
+            if needed >= layers.len() {
+                return Err(MiniplanError::Ground(format!(
+                    "derived predicate `{}` depends on its own negation",
+                    rule.head_name
+                )));
+            }
+
+            if needed > layers[&rule.head_name] {
+                layers.insert(rule.head_name.clone(), needed);
+                changed = true;
+            }
+        }
     }
 
-    if let Some(dp_name) = body_pred_names
-        .iter()
-        .find(|name| derived_head_names.contains(*name))
-    {
-        return Err(MiniplanError::Ground(format!(
-            "derived predicate `{head_name}` references another derived predicate `{dp_name}`; multi-layer derived predicates are not yet supported"
-        )));
-    }
-
-    if let Some(fp) = body_pred_names
-        .iter()
-        .find(|name| fluent_names.contains(*name))
-    {
-        return Err(MiniplanError::Ground(format!(
-            "derived predicate `{head_name}` references fluent predicate `{fp}`; only static-body derived predicates are supported"
-        )));
+    for rule in rules {
+        rule.layer = layers[&rule.head_name];
     }
 
     Ok(())
+}
+
+/// Adds the derived predicates that depend on a `changing` one to `changing`, and marks their
+/// rules as not static.
+///
+/// `references` holds the predicates in the body of each rule.
+fn mark_changing(
+    rules: &mut [DerivedRule],
+    references: &[Vec<Reference>],
+    changing: &mut FxHashSet<String>,
+) {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (rule, references) in rules.iter().zip(references) {
+            if references.iter().any(|r| changing.contains(&r.predicate)) {
+                changed |= changing.insert(rule.head_name.clone());
+            }
+        }
+    }
+
+    for rule in rules {
+        rule.is_static = !changing.contains(&rule.head_name);
+    }
 }
 
 /// Returns the names of all predicates that some action adds or deletes.
@@ -200,45 +220,56 @@ fn collect_pred_names_in_primitive_effect(pe: &PrimitiveEffect, names: &mut FxHa
     }
 }
 
-/// Returns the names of all predicates mentioned anywhere in `gd`.
-fn collect_pred_names_in_gd(gd: &GoalDescription) -> FxHashSet<String> {
-    let mut names = FxHashSet::default();
-    collect_pred_names_in_gd_inner(gd, &mut names);
-    names
+/// A predicate that a formula mentions.
+#[derive(Debug)]
+struct Reference {
+    /// The name of the predicate.
+    predicate: String,
+    /// Whether it is under an odd number of negations.
+    negated: bool,
 }
 
-/// Recursive worker of [`collect_pred_names_in_gd`].
-fn collect_pred_names_in_gd_inner(gd: &GoalDescription, names: &mut FxHashSet<String>) {
+/// The predicates that `gd` mentions.
+fn references(gd: &GoalDescription) -> Vec<Reference> {
+    let mut found = Vec::new();
+    collect_references(gd, false, &mut found);
+
+    found
+}
+
+/// Recursive worker of [`references`]. `negated` tells whether `gd` itself is negated.
+fn collect_references(gd: &GoalDescription, negated: bool, found: &mut Vec<Reference>) {
+    let mut push = |atom: &AtomicFormula<Term>, negated| {
+        if let AtomicFormula::Predicate(pred) = atom {
+            found.push(Reference {
+                predicate: pred.predicate().to_string(),
+                negated,
+            });
+        }
+    };
+
     match gd {
-        GoalDescription::AtomicFormula(af)
-        | GoalDescription::Literal(Literal::AtomicFormula(af) | Literal::NotAtomicFormula(af)) => {
-            if let AtomicFormula::Predicate(pred) = af {
-                names.insert(pred.predicate().to_string());
-            }
-        }
+        GoalDescription::AtomicFormula(atom)
+        | GoalDescription::Literal(Literal::AtomicFormula(atom)) => push(atom, negated),
+        GoalDescription::Literal(Literal::NotAtomicFormula(atom)) => push(atom, !negated),
         GoalDescription::And(gds) | GoalDescription::Or(gds) => {
-            for g in gds {
-                collect_pred_names_in_gd_inner(g, names);
+            for gd in gds {
+                collect_references(gd, negated, found);
             }
         }
-        GoalDescription::Not(inner) => {
-            collect_pred_names_in_gd_inner(inner, names);
-        }
-        GoalDescription::Imply(a, b) => {
-            collect_pred_names_in_gd_inner(a, names);
-            collect_pred_names_in_gd_inner(b, names);
+        GoalDescription::Not(inner) => collect_references(inner, !negated, found),
+        GoalDescription::Imply(premise, conclusion) => {
+            collect_references(premise, !negated, found);
+            collect_references(conclusion, negated, found);
         }
         GoalDescription::Exists(_, body) | GoalDescription::ForAll(_, body) => {
-            collect_pred_names_in_gd_inner(body, names);
+            collect_references(body, negated, found);
         }
         GoalDescription::FluentComparison(_) => {}
     }
 }
 
-/// Evaluates every rule against the initial facts and returns the facts it derives.
-///
-/// All rules are evaluated against the original initial facts, so derived
-/// facts never feed into other rules.
+/// Evaluates the static rules from the initial facts and returns the facts they derive.
 ///
 /// # Errors
 ///
@@ -250,20 +281,46 @@ pub(crate) fn derive(
     init_facts: &FxHashSet<Fact>,
     vocab: &Vocabulary<'_>,
 ) -> Result<Vec<Fact>, MiniplanError> {
+    let mut facts = init_facts.clone();
     let mut derived = Vec::new();
-    for rule in &rule_set.rules {
-        for bindings in &vocab.bindings(&rule.params)? {
-            vocab.check_limits()?;
-            if eval_gd(&rule.body, bindings, init_facts, vocab)? {
-                derived.push(Fact {
-                    predicate: rule.head_name.clone(),
-                    args: bindings.iter().map(|(_, v)| v.clone()).collect(),
-                });
+    for layer in rule_set.rules.chunk_by(|a, b| a.layer == b.layer) {
+        let mut before = None;
+        while before != Some(derived.len()) {
+            before = Some(derived.len());
+            for rule in layer.iter().filter(|rule| rule.is_static) {
+                derive_once(rule, &mut facts, &mut derived, vocab)?;
             }
         }
     }
 
     Ok(derived)
+}
+
+/// Adds the facts that `rule` derives from `facts` and that are not among them yet to `facts`
+/// and `derived`.
+///
+/// # Errors
+///
+/// As for [`derive()`].
+fn derive_once(
+    rule: &DerivedRule,
+    facts: &mut FxHashSet<Fact>,
+    derived: &mut Vec<Fact>,
+    vocab: &Vocabulary<'_>,
+) -> Result<(), MiniplanError> {
+    for bindings in &vocab.bindings(&rule.params)? {
+        vocab.check_limits()?;
+        let fact = Fact {
+            predicate: rule.head_name.clone(),
+            args: bindings.iter().map(|(_, v)| v.clone()).collect(),
+        };
+        if !facts.contains(&fact) && eval_gd(&rule.body, bindings, facts, vocab)? {
+            facts.insert(fact.clone());
+            derived.push(fact);
+        }
+    }
+
+    Ok(())
 }
 
 /// Evaluates a goal definition under `bindings` against a fixed fact set.
@@ -529,65 +586,29 @@ mod tests {
         );
     }
 
-    /// A rule whose body reads an action-modified predicate is rejected.
+    /// Static rules feed each other, in whatever order they are declared, and themselves. A
+    /// negated predicate is settled first.
     #[test]
-    fn derived_rejects_fluent_body() {
-        let domain = r"
-(define (domain fluent-body)
-  (:requirements :strips :typing :derived-predicates)
-  (:predicates (base ?x - obj) (fluent ?x - obj))
-  (:derived (derived ?x - obj) (fluent ?x))
-  (:action act
-    :parameters (?x - obj)
-    :precondition ()
-    :effect (and (fluent ?x))
-  )
-)
-";
-        let problem = r"
-(define (problem fluent-body-1)
-  (:domain fluent-body)
-  (:objects a - obj)
-  (:init (base a))
-  (:goal (base a))
-)
-";
-        let domain = parse_domain(domain);
-        let problem = parse_problem(problem);
-        let err = crate::ground::ground(&domain, &problem).expect_err("should fail");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("fluent"),
-            "error should mention the fluent predicate, got: {msg}"
+    fn static_rules_build_on_each_other() {
+        let domain = parse_domain(
+            "(define (domain layered) (:requirements :strips :derived-predicates)
+               (:predicates (edge ?x ?y) (node ?x) (root ?x))
+               (:derived (cut-off ?x) (and (node ?x) (not (reached ?x))))
+               (:derived (reached ?x) (exists (?y) (and (reached ?y) (edge ?y ?x))))
+               (:derived (reached ?x) (root ?x)))",
         );
-    }
+        let problem = parse_problem(
+            "(define (problem p) (:domain layered) (:objects a b c d)
+               (:init (root a) (edge b c) (edge a b) (edge d d) (node c) (node d))
+               (:goal (cut-off d)))",
+        );
+        let task = crate::ground::ground(&domain, &problem).expect("grounds");
 
-    /// A rule whose body reads another derived predicate is rejected.
-    #[test]
-    fn derived_rejects_recursive_reference() {
-        let domain = r"
-(define (domain recursive-derived)
-  (:requirements :strips :typing :derived-predicates)
-  (:predicates (base ?x - obj))
-  (:derived (intermediate ?x - obj) (base ?x))
-  (:derived (top ?x - obj) (intermediate ?x))
-)
-";
-        let problem = r"
-(define (problem recursive-1)
-  (:domain recursive-derived)
-  (:objects a - obj)
-  (:init (base a))
-  (:goal (base a))
-)
-";
-        let domain = parse_domain(domain);
-        let problem = parse_problem(problem);
-        let err = crate::ground::ground(&domain, &problem).expect_err("should fail");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("multi-layer") || msg.contains("intermediate"),
-            "error should mention multi-layer or the derived predicate, got: {msg}"
-        );
+        assert!(task.axioms.is_empty());
+        let holds = |predicate, arg| holds_in_init(&task, &fact(predicate, &[arg]));
+        for (object, reached) in [("a", true), ("b", true), ("c", true), ("d", false)] {
+            assert_eq!(holds("reached", object), reached, "{object}");
+        }
+        assert!(holds("cut-off", "d") && !holds("cut-off", "c"));
     }
 }

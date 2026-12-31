@@ -31,6 +31,9 @@ const MAX_WALK: u64 = 100;
 /// Preparing takes up to a few seconds on large tasks, but an estimate is then only a few
 /// table lookups. Estimates are only valid for states reachable from the initial state.
 ///
+/// Ignores conditions and goals on derived facts that operators can change, so the estimate is
+/// low on tasks that depend on them.
+///
 /// # Examples
 ///
 /// ```
@@ -213,7 +216,7 @@ fn sample_states(task: &Task, estimate: u64, count: usize) -> Vec<State> {
                     break;
                 }
                 let choice = random.below(applicable.len() as u64);
-                state = state.apply(applicable[usize::try_from(choice).unwrap_or(0)]);
+                state = task.successor(&state, applicable[usize::try_from(choice).unwrap_or(0)]);
             }
             state
         })

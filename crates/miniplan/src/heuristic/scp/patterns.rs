@@ -102,13 +102,20 @@ impl Projected {
 /// Projects `task` onto single goal variables, then onto these with one and two variables they
 /// depend on, until the limits are reached. A projection without a goal variable would only
 /// ever estimate 0.
+///
+/// Derived variables are in no projection, which ignores what depends on them. This keeps the
+/// estimate admissible, but a goal of derived facts alone is estimated as 0.
 pub(super) fn projections(task: &Task) -> Vec<Projected> {
     let changing = operators_by_changed_variable(task);
     let mut budget = MAX_SIZE;
     let mut projections = Vec::new();
     let mut causes_of: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
 
-    let mut patterns: Vec<Vec<usize>> = task.goal.iter().map(|fact| vec![fact.var]).collect();
+    let goal = task.goal.iter().map(|fact| fact.var);
+    let mut patterns: Vec<Vec<usize>> = goal
+        .filter(|&var| !task.variables[var].is_derived())
+        .map(|var| vec![var])
+        .collect();
     let mut seen: FxHashSet<Vec<usize>> = patterns.iter().cloned().collect();
     for size in 1..=MAX_VARIABLES {
         let mut larger = Vec::new();

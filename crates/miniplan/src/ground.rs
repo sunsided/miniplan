@@ -32,6 +32,7 @@
 //! ```
 
 mod action;
+mod axiom;
 mod cost;
 mod derived;
 mod effect;

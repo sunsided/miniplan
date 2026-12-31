@@ -69,7 +69,7 @@ impl Planner for Bfs {
             }
 
             for op in index.applicable(&state) {
-                let next = state.apply(op);
+                let next = task.successor(&state, op);
                 if closed.insert(next.clone()) {
                     stats.nodes_generated += 1;
                     queue.push_back((next, trail.record(node, op.id)));

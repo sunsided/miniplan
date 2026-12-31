@@ -258,7 +258,8 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 | Disjunctive preconditions | Supported (via DNF grounding) |
 | `imply` and negated formulas | Supported; without quantifiers in the lifted planners |
 | Quantified preconditions | Supported by the grounded planners |
-| Derived predicates (static bodies) | Supported |
+| Derived predicates | Supported by the grounded planners, also recursive ones and with negation, but not through a cycle of negations |
+| Derived predicates that actions can change | Supported by `bfs`, `astar`, `gbfs`, `decoupled` and `portfolio`; rejected by the other planners and by `--proof`. `scp` ignores conditions on them, so prefer `hmax` or `lmcut` if the goal needs one |
 | Numeric fluents | Not yet |
 | Durative actions | Rejected, not yet supported |
 | Constraints, timed initial literals, `either` types | Rejected |

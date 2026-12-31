@@ -272,6 +272,22 @@ pub struct Operator {
     pub cost: u32,
 }
 
+/// A rule for a derived fact: `head` holds if the facts of `pos` do and those of `neg` do not.
+///
+/// A derived fact holds only if one of its axioms makes it hold. No operator changes it.
+#[derive(Debug, Clone)]
+pub struct Axiom {
+    /// The derived fact.
+    pub head: FactId,
+    /// Facts that must be true, derived ones of this layer or a lower one included.
+    pub pos: State,
+    /// Facts that must be false. Derived ones are of a lower layer.
+    pub neg: State,
+    /// The layer of `head`. Layers are evaluated in ascending order, so a fact is settled
+    /// before an axiom asks whether it is false.
+    pub layer: usize,
+}
+
 /// Metadata about a planning task.
 #[derive(Debug, Clone)]
 pub struct TaskMeta {
@@ -295,7 +311,9 @@ pub struct Task {
     pub fact_index: FxHashMap<Fact, FactId>,
     /// All grounded operators.
     pub operators: Vec<Operator>,
-    /// The initial state.
+    /// The rules of the derived facts, sorted by [`Axiom::layer`].
+    pub axioms: Vec<Axiom>,
+    /// The initial state, derived facts included.
     pub init: State,
     /// Positive goal facts (must be true).
     pub goal_pos: State,
@@ -320,6 +338,37 @@ impl Task {
     #[must_use]
     pub fn num_facts(&self) -> usize {
         self.facts.len()
+    }
+
+    /// The state after `op` in `state`: [`State::apply`], then [`Task::derive`].
+    #[must_use]
+    pub fn successor(&self, state: &State, op: &Operator) -> State {
+        let mut next = state.apply(op);
+        self.derive(&mut next);
+
+        next
+    }
+
+    /// Recomputes every derived fact of `state` from its other facts.
+    pub fn derive(&self, state: &mut State) {
+        // shortcut: rescans a layer until no axiom fires, index the axioms by their conditions
+        // if tasks with many thousands of them matter.
+        for axiom in &self.axioms {
+            state.set(axiom.head, false);
+        }
+
+        for layer in self.axioms.chunk_by(|a, b| a.layer == b.layer) {
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for axiom in layer {
+                    if !state.contains(axiom.head) && state.satisfies(&axiom.pos, &axiom.neg) {
+                        state.set(axiom.head, true);
+                        changed = true;
+                    }
+                }
+            }
+        }
     }
 }
 

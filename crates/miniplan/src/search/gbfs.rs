@@ -85,7 +85,7 @@ impl Gbfs {
     ) -> Vec<GbfsNode> {
         let mut successors = Vec::new();
         for op in index.applicable(&node.state) {
-            let next = node.state.apply(op);
+            let next = index.task.successor(&node.state, op);
             if closed.contains(&next) {
                 continue;
             }

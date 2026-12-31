@@ -91,7 +91,7 @@ impl Astar {
     ) -> Vec<AstarNode> {
         let mut successors = Vec::new();
         for op in index.applicable(&node.state) {
-            let next = node.state.apply(op);
+            let next = index.task.successor(&node.state, op);
             let new_g = node.g_score + f64::from(op.cost);
             if g_scores
                 .get(&next)
