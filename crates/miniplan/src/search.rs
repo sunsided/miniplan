@@ -43,6 +43,7 @@ mod nbs;
 mod open_list;
 mod outcome;
 mod pop;
+mod portfolio;
 mod regression;
 pub(crate) mod successors;
 mod symbolic;
@@ -70,6 +71,7 @@ pub use gbfs::Gbfs;
 pub use lifted::{LiftedAlgorithm, LiftedHeuristic, LiftedSearch, LiftedWidth, WidthAlgorithm};
 pub use nbs::Nbs;
 pub use pop::{Pop, PopRanking};
+pub use portfolio::Portfolio;
 pub use symbolic::Symbolic;
 
 /// A heuristic value returned by [`Heuristic::estimate`].
@@ -408,6 +410,12 @@ impl Registry {
         });
 
         self.register_planner(RegisteredPlanner {
+            name: "portfolio",
+            description: "Parallel portfolio: A* with scp, symbolic and decoupled search",
+            factory: std::sync::Arc::new(|_cfg| Ok(Box::new(Portfolio))),
+        });
+
+        self.register_planner(RegisteredPlanner {
             name: "pop",
             description: "Partial-order causal-link planner (plan-space search)",
             factory: std::sync::Arc::new(|cfg| {
@@ -732,6 +740,8 @@ pub enum PlannerKind {
     LiftedBfws,
     /// Decoupled A* search with the LM-cut heuristic.
     Decoupled,
+    /// A* with `scp`, symbolic and decoupled search at the same time.
+    Portfolio,
 }
 
 impl std::fmt::Display for PlannerKind {
@@ -759,7 +769,7 @@ impl std::str::FromStr for PlannerKind {
 
 impl PlannerKind {
     /// Every planner kind, grounded ones first.
-    pub const ALL: [PlannerKind; 16] = [
+    pub const ALL: [PlannerKind; 17] = [
         PlannerKind::Bfs,
         PlannerKind::Astar,
         PlannerKind::Gbfs,
@@ -769,6 +779,7 @@ impl PlannerKind {
         PlannerKind::Bae,
         PlannerKind::Symbolic,
         PlannerKind::Decoupled,
+        PlannerKind::Portfolio,
         PlannerKind::Pop,
         PlannerKind::LiftedBfs,
         PlannerKind::LiftedGbfs,
@@ -791,6 +802,7 @@ impl PlannerKind {
             PlannerKind::Bae => "bae",
             PlannerKind::Symbolic => "symbolic",
             PlannerKind::Decoupled => "decoupled",
+            PlannerKind::Portfolio => "portfolio",
             PlannerKind::Pop => "pop",
             PlannerKind::LiftedBfs => "lifted-bfs",
             PlannerKind::LiftedGbfs => "lifted-gbfs",

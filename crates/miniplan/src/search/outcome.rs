@@ -7,6 +7,8 @@
 
 use std::cell::Cell;
 use std::hash::Hash;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use rustc_hash::FxHashMap;
@@ -30,10 +32,15 @@ pub(super) const ROOT_OP: OpId = OpId(usize::MAX);
 /// Expansions between two checks of the memory budget; see [`Budget::exhausted`].
 const MEMORY_CHECK_INTERVAL: u64 = 256;
 
+/// Set to `true` from another thread to end a search as if a limit was reached.
+pub(super) type Cancel = Arc<AtomicBool>;
+
 /// The limits of one search run, together with the instant the run started.
 pub(super) struct Budget<'l> {
     /// The caller's limits. `None` fields are unbounded.
     limits: &'l SearchLimits,
+    /// Ends the search early once it is `true`.
+    cancel: Cancel,
     /// When the search started; the reference point for the time budget and `elapsed`.
     start: Instant,
     /// The expansion count at or after which the memory budget is read next. A counter
@@ -44,14 +51,21 @@ pub(super) struct Budget<'l> {
 impl<'l> Budget<'l> {
     /// Starts the clock for a search bounded by `limits`.
     pub(super) fn start(limits: &'l SearchLimits) -> Self {
+        Self::start_until(limits, &Cancel::default())
+    }
+
+    /// Starts the clock for a search bounded by `limits` that `cancel` can end early.
+    pub(super) fn start_until(limits: &'l SearchLimits, cancel: &Cancel) -> Self {
         Self {
             limits,
+            cancel: Arc::clone(cancel),
             start: Instant::now(),
             next_memory_check: Cell::new(0),
         }
     }
 
-    /// Returns `true` once the node, time or memory budget is used up.
+    /// Returns `true` once the node, time or memory budget is used up, or the search is
+    /// cancelled.
     ///
     /// The node budget is checked first and compares against
     /// [`SearchStats::nodes_expanded`] (`>=`), so a budget of `n` stops after the `n`-th
@@ -65,6 +79,7 @@ impl<'l> Budget<'l> {
             .is_some_and(|max_nodes| stats.nodes_expanded >= max_nodes);
 
         over_nodes
+            || self.cancel.load(Ordering::Relaxed)
             || self
                 .limits
                 .time_budget

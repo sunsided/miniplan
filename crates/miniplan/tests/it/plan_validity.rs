@@ -17,7 +17,7 @@ use miniplan::heuristic::{HFF, HLmCut, HMax, HScp, HZero};
 use miniplan::pddl_io::load_combined_str;
 use miniplan::plan::Plan;
 use miniplan::search::{
-    Astar, Bae, Bfs, BiDij, BibfsUc, Decoupled, Gbfs, HValue, Heuristic, Nbs, Planner,
+    Astar, Bae, Bfs, BiDij, BibfsUc, Decoupled, Gbfs, HValue, Heuristic, Nbs, Planner, Portfolio,
     SearchLimits, SearchOutcome, Symbolic,
 };
 use miniplan::task::{State, Task};
@@ -131,14 +131,14 @@ pub(crate) fn plan_reaches_goal(task: &Task, plan: &Plan) -> bool {
 /// Panics when the planner errors or reports a limit. The tasks are tiny, so neither the
 /// default node budget nor the default time budget is ever reached. Also panics when a
 /// plan's statistics count fewer generated nodes than plan steps, since every step
-/// generates at least one node. [`Symbolic`] and [`Decoupled`] are exempt: their
+/// generates at least one node. [`Symbolic`], [`Decoupled`] and [`Portfolio`] are exempt: their
 /// nodes stand for many states.
 fn solve(planner: &mut dyn Planner, task: &Task) -> Option<Plan> {
     match planner.solve(task, &SearchLimits::default()) {
         Ok(SearchOutcome::Plan(plan, stats)) => {
             assert!(
                 stats.nodes_generated >= stats.plan_length as u64
-                    || ["symbolic", "decoupled"].contains(&planner.name()),
+                    || ["symbolic", "decoupled", "portfolio"].contains(&planner.name()),
                 "{} generated {} nodes for a {}-step plan",
                 planner.name(),
                 stats.nodes_generated,
@@ -163,6 +163,7 @@ fn planners() -> Vec<(Box<dyn Planner>, bool)> {
         (Box::new(BiDij::new()), true),
         (Box::new(Symbolic), true),
         (Box::new(Decoupled), true),
+        (Box::new(Portfolio), true),
         (Box::new(Nbs::new(Box::new(HMax))), true),
         (Box::new(Bae::new(Box::new(HZero))), true),
         (Box::new(BibfsUc::new()), true),
@@ -362,6 +363,7 @@ fn cost_planners() -> Vec<(Box<dyn Planner>, bool)> {
         (Box::new(BiDij::new()), true),
         (Box::new(Symbolic), true),
         (Box::new(Decoupled), true),
+        (Box::new(Portfolio), true),
         (Box::new(Nbs::new(Box::new(HMax))), true),
         (Box::new(Nbs::new(Box::new(HZero))), true),
         (Box::new(Bae::new(Box::new(HMax))), true),

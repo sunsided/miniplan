@@ -4,7 +4,7 @@ use decoupled_search::{Config, Factoring, LmCutHeuristic, Outcome};
 
 use crate::error::MiniplanError;
 use crate::finite_domain::{Changing, Encoding};
-use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::outcome::{Budget, Cancel, plan_from_ops};
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, Task};
 
@@ -51,7 +51,22 @@ impl Planner for Decoupled {
         task: &Task,
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
-        let budget = Budget::start(limits);
+        Self::solve_until(task, limits, &Cancel::default())
+    }
+}
+
+impl Decoupled {
+    /// [`Planner::solve`] that ends early, as if a limit was reached, once `cancel` is `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Planner::solve`].
+    pub(super) fn solve_until(
+        task: &Task,
+        limits: &SearchLimits,
+        cancel: &Cancel,
+    ) -> Result<SearchOutcome, MiniplanError> {
+        let budget = Budget::start_until(limits, cancel);
         let unstarted = SearchStats::default();
         let Some(changing) = Changing::new(Encoding::with_mutex_groups(task)) else {
             return Ok(budget.unsolvable(unstarted));
