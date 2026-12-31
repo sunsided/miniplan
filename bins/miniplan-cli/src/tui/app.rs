@@ -285,6 +285,7 @@ const BLIND_PLANNERS: &[&str] = &[
     "bfs",
     "bibfs-uc",
     "bidij",
+    "symbolic",
     "lifted-bfs",
     "lifted-iw",
     "lifted-siw",

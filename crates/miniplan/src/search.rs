@@ -44,6 +44,7 @@ mod outcome;
 mod pop;
 mod regression;
 pub(crate) mod successors;
+mod symbolic;
 #[cfg(test)]
 mod test_support;
 
@@ -67,6 +68,7 @@ pub use gbfs::Gbfs;
 pub use lifted::{LiftedAlgorithm, LiftedHeuristic, LiftedSearch, LiftedWidth, WidthAlgorithm};
 pub use nbs::Nbs;
 pub use pop::{Pop, PopRanking};
+pub use symbolic::Symbolic;
 
 /// A heuristic value returned by [`Heuristic::estimate`].
 ///
@@ -392,6 +394,12 @@ impl Registry {
         self.register_bidirectional_planners();
 
         self.register_planner(RegisteredPlanner {
+            name: "symbolic",
+            description: "Symbolic bidirectional uniform-cost search (BDDs)",
+            factory: std::sync::Arc::new(|_cfg| Ok(Box::new(Symbolic))),
+        });
+
+        self.register_planner(RegisteredPlanner {
             name: "pop",
             description: "Partial-order causal-link planner (plan-space search)",
             factory: std::sync::Arc::new(|cfg| {
@@ -682,6 +690,7 @@ impl Solver {
 /// assert_eq!(kind, PlannerKind::Astar);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlannerKind {
     /// Breadth-first search.
     Bfs,
@@ -697,6 +706,8 @@ pub enum PlannerKind {
     Nbs,
     /// Bidirectional A* with Error (BAE*, Sadhukhan 2013).
     Bae,
+    /// Symbolic bidirectional uniform-cost search on decision diagrams.
+    Symbolic,
     /// Partial-order causal-link planner (plan-space search).
     Pop,
     /// Lifted breadth-first search (no grounding).
@@ -738,7 +749,7 @@ impl std::str::FromStr for PlannerKind {
 
 impl PlannerKind {
     /// Every planner kind, grounded ones first.
-    pub const ALL: [PlannerKind; 14] = [
+    pub const ALL: [PlannerKind; 15] = [
         PlannerKind::Bfs,
         PlannerKind::Astar,
         PlannerKind::Gbfs,
@@ -746,6 +757,7 @@ impl PlannerKind {
         PlannerKind::BiDij,
         PlannerKind::Nbs,
         PlannerKind::Bae,
+        PlannerKind::Symbolic,
         PlannerKind::Pop,
         PlannerKind::LiftedBfs,
         PlannerKind::LiftedGbfs,
@@ -766,6 +778,7 @@ impl PlannerKind {
             PlannerKind::BiDij => "bidij",
             PlannerKind::Nbs => "nbs",
             PlannerKind::Bae => "bae",
+            PlannerKind::Symbolic => "symbolic",
             PlannerKind::Pop => "pop",
             PlannerKind::LiftedBfs => "lifted-bfs",
             PlannerKind::LiftedGbfs => "lifted-gbfs",
