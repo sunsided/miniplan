@@ -1,5 +1,7 @@
 //! Symbolic search ([`Symbolic`]): bidirectional uniform-cost search on decision diagrams.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use sas_plus::Task as SasTask;
@@ -7,7 +9,7 @@ use symbolic_search::{Config, Error, Solution, SymbaConfig, SymbolicTask};
 
 use crate::error::MiniplanError;
 use crate::finite_domain::{Changing, Encoding};
-use crate::search::outcome::{Budget, plan_from_ops};
+use crate::search::outcome::{Budget, Cancel, plan_from_ops};
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::task::{OpId, Task};
 
@@ -64,14 +66,29 @@ impl Planner for Symbolic {
         task: &Task,
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
+        Self::solve_until(task, limits, &Cancel::default())
+    }
+}
+
+impl Symbolic {
+    /// [`Planner::solve`] that ends early, as if a limit was reached, once `cancel` is `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Planner::solve`].
+    pub(super) fn solve_until(
+        task: &Task,
+        limits: &SearchLimits,
+        cancel: &Cancel,
+    ) -> Result<SearchOutcome, MiniplanError> {
         let start = Instant::now();
-        let budget = Budget::start(limits);
+        let budget = Budget::start_until(limits, cancel);
         let stats = SearchStats::default();
         let Some(changing) = Changing::new(Encoding::with_mutex_groups(task)) else {
             return Ok(budget.unsolvable(stats));
         };
 
-        match search(&changing.task, limits, start) {
+        match search(&changing.task, limits, start, cancel) {
             Ok(Some(solution)) => {
                 let ops = solution.plan.iter().map(|&op| changing.operator_ids[op]);
                 let ops: Vec<OpId> = ops.collect();
@@ -95,12 +112,14 @@ impl Planner for Symbolic {
 /// # Errors
 ///
 /// Returns [`Error::OutOfMemory`] if the largest table within `limits` is too small,
-/// [`Error::Stopped`] once the time budget is used up, [`Error::BudgetExhausted`] once the
-/// node budget is, and the errors of [`SymbolicTask::new`].
+/// [`Error::Stopped`] once the time budget is used up or `cancel` is `true`,
+/// [`Error::BudgetExhausted`] once the node budget is used up, and the errors of
+/// [`SymbolicTask::new`].
 fn search(
     task: &SasTask,
     limits: &SearchLimits,
     start: Instant,
+    cancel: &Cancel,
 ) -> Result<Option<Solution>, Error> {
     let mut config = Config {
         merge_node_limit: MERGED_NODES,
@@ -123,8 +142,12 @@ fn search(
             ..SymbaConfig::default()
         };
         let time_budget = limits.time_budget;
-        let out_of_time = move || time_budget.is_some_and(|time| start.elapsed() >= time);
-        let result = SymbolicTask::new_until(task, config, out_of_time)
+        let cancel = Arc::clone(cancel);
+        let stop = move || {
+            cancel.load(Ordering::Relaxed)
+                || time_budget.is_some_and(|time| start.elapsed() >= time)
+        };
+        let result = SymbolicTask::new_until(task, config, stop)
             .and_then(|symbolic| symbolic.symba_with(&uniform_cost));
 
         if result != Err(Error::OutOfMemory) || config.node_capacity == largest {

@@ -6,7 +6,7 @@ use std::collections::BinaryHeap;
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
-use crate::search::outcome::{Budget, Trail};
+use crate::search::outcome::{Budget, Cancel, Trail};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{HValue, Planner, SearchLimits, SearchOutcome, SearchStats};
 use crate::search::{Heuristic, PreparedHeuristic};
@@ -133,7 +133,19 @@ impl Planner for Astar {
         task: &Task,
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
-        let budget = Budget::start(limits);
+        Ok(self.solve_until(task, limits, &Cancel::default()))
+    }
+}
+
+impl Astar {
+    /// [`Planner::solve`] that ends early, as if a limit was reached, once `cancel` is `true`.
+    pub(super) fn solve_until(
+        &self,
+        task: &Task,
+        limits: &SearchLimits,
+        cancel: &Cancel,
+    ) -> SearchOutcome {
+        let budget = Budget::start_until(limits, cancel);
         let index = SuccessorIndex::new(task);
         let estimate = self.heuristic.prepare(task);
         let mut stats = SearchStats::default();
@@ -143,7 +155,7 @@ impl Planner for Astar {
 
         let init_h = estimate(&task.init);
         if init_h == HValue::INFINITY {
-            return Ok(budget.unsolvable(stats));
+            return budget.unsolvable(stats);
         }
 
         open.push(AstarNode {
@@ -161,11 +173,11 @@ impl Planner for Astar {
 
             stats.nodes_expanded += 1;
             if node.state.satisfies(&task.goal_pos, &task.goal_neg) {
-                return Ok(budget.plan(trail.plan(node.node, task), stats));
+                return budget.plan(trail.plan(node.node, task), stats);
             }
 
             if budget.exhausted(&stats) {
-                return Ok(budget.limit_reached(stats));
+                return budget.limit_reached(stats);
             }
 
             for successor in Self::successors(&estimate, &index, &node, &mut g_scores, &mut trail) {
@@ -174,6 +186,6 @@ impl Planner for Astar {
             }
         }
 
-        Ok(budget.unsolvable(stats))
+        budget.unsolvable(stats)
     }
 }

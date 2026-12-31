@@ -35,6 +35,7 @@ Part of the [planning and search crates](https://planningandsearch.rs/); see als
   - `bidij` — bidirectional Dijkstra (cost-aware, optimal)
   - `symbolic` — symbolic bidirectional uniform-cost search on decision diagrams (optimal)
   - `decoupled` — A* with LM-cut that searches independent parts of a task separately, such as the packages of a transport task (optimal)
+  - `portfolio` — runs `astar` with `scp`, `symbolic` and `decoupled` at the same time and returns the first answer (optimal; uses three cores and more memory)
   - `bibfs-uc` — bidirectional BFS (fewest steps; ignores action costs)
   - `nbs` — Near-Optimal Bidirectional Search (heuristic-guided, non-optimal with HFF)
   - `bae` — Bidirectional A* with Error / BAE* (heuristic-guided, non-optimal with HFF)
@@ -130,6 +131,7 @@ Available planners:
   gbfs         Greedy best-first search
   nbs          Near-Optimal Bidirectional Search (Chen et al. 2017)
   pop          Partial-order causal-link planner (plan-space search)
+  portfolio    Parallel portfolio: A* with scp, symbolic and decoupled search
   symbolic     Symbolic bidirectional uniform-cost search (BDDs)
 
 Available lifted planners (no grounding):
@@ -167,7 +169,7 @@ Available heuristics:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `symbolic`, `decoupled`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
+| `-p, --planner` | `astar` | Planner to use (`bfs`, `astar`, `gbfs`, `bidij`, `bibfs-uc`, `nbs`, `bae`, `symbolic`, `decoupled`, `portfolio`, `pop`, or a lifted planner: `lifted-bfs`, `lifted-gbfs`, `lifted-astar`, `lifted-iw`, `lifted-siw`, `lifted-bfws`) |
 | `-H, --heuristic` | `hff` (h^FF) | Heuristic (`hff`, `hadd`, `hmax`, `goal-count`, `blind`, `zero`, or `scp` and `lmcut` for `astar`, `gbfs`, `nbs` and `bae`); unknown names are rejected. `pop` ranks open conditions instead: `hff` and `hadd` use h^add, `blind` and `zero` cost nothing |
 | `-O, --option` | — | Planner option `KEY=VALUE`, repeatable: `heuristic` (same as `-H`, overrides it) or `width` (`1` or `2`, novelty width of `lifted-iw`, `lifted-siw`, `lifted-bfws`); other keys are rejected |
 | `-t, --timeout` | — | Time budget for grounding and search together (e.g. `30s`, `2m`); `symbolic` can overrun this by seconds while it works on very large decision diagrams |
@@ -424,7 +426,6 @@ Taskfile.dist.yaml       Task definitions
 
 ## Roadmap
 
-- More optimal planning: portfolio
 - More PDDL coverage: numeric fluents and durative actions
 
 ## MSRV
