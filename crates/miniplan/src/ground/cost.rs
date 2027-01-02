@@ -80,12 +80,12 @@ pub(crate) fn default_cost(problem: &Problem) -> u32 {
     u32::from(problem.metric_spec().is_none())
 }
 
-/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
-/// cost the planners accumulate.
+/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only one the
+/// lifted planners support. Grounding reads the metric in [`crate::ground::metric`] instead.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Unsupported`] for any other metric: plans that minimize
+/// Returns [`MiniplanError::Unsupported`] for any other metric: lifted plans that minimize
 /// `total-cost` would not be optimal for it.
 pub(crate) fn check_metric(problem: &Problem) -> Result<(), MiniplanError> {
     let Some(metric) = problem.metric_spec() else {

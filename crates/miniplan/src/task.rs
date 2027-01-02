@@ -334,6 +334,16 @@ pub struct Axiom {
 }
 
 /// How the whole [`Operator::cost`]s of a plan add up to the value of the problem's `:metric`.
+///
+/// # Examples
+///
+/// ```
+/// use miniplan::task::Metric;
+///
+/// // Operators that cost 0.5 and 1.25 have the whole costs 50 and 125.
+/// let metric = Metric { initial: 3.0, units: 100 };
+/// assert_eq!(metric.plan_cost(50 + 125), 4.75);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metric {
     /// The metric of the empty plan.

@@ -348,6 +348,9 @@ file.
 
 - Any planner works, since the proof is made from the task and the cost alone. If the plan is not
   optimal, there is no proof.
+- The claim counts only what the actions add to the metric, and with fractional costs in units of
+  0.1, 0.01 and so on, whichever makes all costs whole. A plan of cost 2.5 whose metric starts at
+  2 has the claim "at least 5".
 - For a problem without a plan, the proof treats every action as free and shows that a plan
   would still cost at least 1.
 - Making the proof takes up to about ten times as long as `astar` with `hmax`, and a hard problem
