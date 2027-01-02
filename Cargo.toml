@@ -3,7 +3,7 @@ resolver = "2"
 members = ["bins/miniplan-cli", "crates/miniplan"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.91"
 license = "EUPL-1.2"
@@ -23,7 +23,7 @@ heuristic-search = "0.5"
 indexmap = "2"
 # Without `always_use_statm`, reading the memory takes longer the more the process uses.
 memory-stats = { version = "1", features = ["always_use_statm"] }
-miniplan = { version = "0.6.0", path = "crates/miniplan" }
+miniplan = { version = "0.7.0", path = "crates/miniplan" }
 pddl = "0.5"
 pddl-validate = "0.1"
 planning-heuristics = { version = "0.2", default-features = false }
