@@ -13,9 +13,14 @@ use pddl::{DerivedPredicate, Domain, GoalDescription, Literal, StructureDef, Ter
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
+use crate::ground::cost::numeric_equality;
 use crate::ground::formula::{Vocabulary, ground_atom};
 use crate::ground::types::{Binding, typed_params};
 use crate::task::Fact;
+
+/// Stands for every comparison among the predicates that a rule depends on. It counts as
+/// changing, so a rule with a comparison is never static.
+const COMPARISON: &str = "(comparison)";
 
 /// One `(:derived (head ?params) body)` rule.
 #[derive(Debug, Clone)]
@@ -50,6 +55,7 @@ pub(crate) struct DerivedRuleSet {
 /// [`typed_params`] for the parameters of a rule.
 pub(crate) fn collect(domain: &Domain) -> Result<DerivedRuleSet, MiniplanError> {
     let mut changing = extract_fluent_names(domain);
+    changing.insert(COMPARISON.to_owned());
     let mut rules = Vec::new();
     for dp in derived_predicates(domain) {
         let head = dp.predicate();
@@ -240,12 +246,14 @@ fn references(gd: &GoalDescription) -> Vec<Reference> {
 /// Recursive worker of [`references`]. `negated` tells whether `gd` itself is negated.
 fn collect_references(gd: &GoalDescription, negated: bool, found: &mut Vec<Reference>) {
     let mut push = |atom: &AtomicFormula<Term>, negated| {
-        if let AtomicFormula::Predicate(pred) = atom {
-            found.push(Reference {
-                predicate: pred.predicate().to_string(),
-                negated,
-            });
-        }
+        let predicate = match atom {
+            AtomicFormula::Predicate(pred) => pred.predicate().to_string(),
+            AtomicFormula::Equality(equality) if numeric_equality(equality).is_some() => {
+                COMPARISON.to_owned()
+            }
+            AtomicFormula::Equality(_) => return,
+        };
+        found.push(Reference { predicate, negated });
     };
 
     match gd {
@@ -265,7 +273,10 @@ fn collect_references(gd: &GoalDescription, negated: bool, found: &mut Vec<Refer
         GoalDescription::Exists(_, body) | GoalDescription::ForAll(_, body) => {
             collect_references(body, negated, found);
         }
-        GoalDescription::FluentComparison(_) => {}
+        GoalDescription::FluentComparison(_) => found.push(Reference {
+            predicate: COMPARISON.to_owned(),
+            negated,
+        }),
     }
 }
 
@@ -381,7 +392,7 @@ pub(crate) fn eval_gd(
             eval_quantified(Quantifier::ForAll, vars, body, bindings, facts, vocab)
         }
         GoalDescription::FluentComparison(_) => Err(MiniplanError::Ground(
-            "numeric comparisons in derived predicate bodies are not supported".into(),
+            "numeric comparison in a static rule".into(),
         )),
     }
 }

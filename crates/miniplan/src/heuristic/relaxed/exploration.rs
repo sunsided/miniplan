@@ -8,7 +8,10 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::task::{State, Task};
+use pddl::BinaryComparison;
+
+use crate::numeric::{Change, Comparison};
+use crate::task::{Operator, State, Task};
 
 /// Outcome of the forward relaxed exploration from one state.
 pub(super) struct RpgResult {
@@ -17,6 +20,8 @@ pub(super) struct RpgResult {
     pub(super) fact_cost: Vec<f64>,
     /// What set each fact's cost; `None` for start facts and unreachable facts.
     pub(super) achiever: Vec<Option<Achiever>>,
+    /// How often the achiever has to be applied; above 1 only for comparisons.
+    pub(super) repetitions: Vec<f64>,
 }
 
 /// What reaches a fact most cheaply.
@@ -55,7 +60,9 @@ impl Aggregate {
 
 /// The delete relaxation of a task: its add effects, indexed by the facts they need.
 ///
-/// Axioms count as effects that cost nothing. Deletes and negative conditions are left out. A relaxed state never loses a fact, so it
+/// Axioms count as effects that cost nothing. An operator that brings the sides of a comparison
+/// closer adds its fact, at the cost of one application for [`Aggregate::Max`] and of as many as
+/// it takes for [`Aggregate::Sum`]. Deletes and negative conditions are left out. A relaxed state never loses a fact, so it
 /// cannot tell whether a fact could have been deleted again.
 pub(super) struct RelaxedTask<'t> {
     /// The task this relaxes.
@@ -79,6 +86,9 @@ struct RelaxedEffect {
     num_conditions: usize,
     /// Indices of the facts it adds.
     adds: Vec<usize>,
+    /// The comparisons it can make true, as indices into `task.comparisons`, with the change
+    /// of their difference.
+    compares: Vec<(usize, Change)>,
 }
 
 impl<'t> RelaxedTask<'t> {
@@ -97,6 +107,7 @@ impl<'t> RelaxedTask<'t> {
                 conditional,
             };
             relaxed.push_effect(achiever(None), cost, op.pre_pos.0.ones(), op.add.0.ones());
+            relaxed.effects.last_mut().expect("just pushed").compares = compares(task, op);
 
             for (cond_idx, cond) in op.conditional.iter().enumerate() {
                 let conditions = op.pre_pos.0.ones().chain(cond.cond_pos.0.ones());
@@ -142,6 +153,7 @@ impl<'t> RelaxedTask<'t> {
             cost,
             num_conditions,
             adds: adds.into_iter().collect(),
+            compares: Vec::new(),
         });
     }
 
@@ -150,7 +162,7 @@ impl<'t> RelaxedTask<'t> {
     /// Operator costs are never negative, so a fact's cost is final once it leaves the
     /// queue. Among equally cheap achievers, the one that fires first wins.
     pub(super) fn explore(&self, state: &State, aggregate: Aggregate) -> RpgResult {
-        let mut exploration = Exploration::new(self, aggregate);
+        let mut exploration = Exploration::new(self, aggregate, state);
         for fact in state.0.ones() {
             exploration.reach(fact, 0.0, None);
         }
@@ -171,6 +183,34 @@ impl<'t> RelaxedTask<'t> {
     }
 }
 
+/// The comparisons of `task` that `op` can make true, with the change of their difference.
+///
+/// A comparison whose sides it does not change or moves the wrong way is left out. For `=`,
+/// both ways count, as another operator can overshoot.
+fn compares(task: &Task, op: &Operator) -> Vec<(usize, Change)> {
+    let helps = |comparison: &Comparison, change| {
+        let Change::By(by) = change else {
+            return true;
+        };
+        match comparison.operator {
+            BinaryComparison::Equal => by != 0.0,
+            BinaryComparison::GreaterThan | BinaryComparison::GreaterOrEqual => by > 0.0,
+            BinaryComparison::LessThan | BinaryComparison::LessThanOrEqual => by < 0.0,
+        }
+    };
+
+    if op.numeric.is_empty() {
+        return Vec::new();
+    }
+
+    let comparisons = task.comparisons.iter().enumerate();
+    comparisons
+        .map(|(index, comparison)| (index, comparison, comparison.change(&op.numeric)))
+        .filter(|(_, comparison, change)| helps(comparison, *change))
+        .map(|(index, _, change)| (index, change))
+        .collect()
+}
+
 /// How far one effect is from firing.
 struct Progress {
     /// Conditions that are not settled yet.
@@ -183,6 +223,10 @@ struct Progress {
 struct Exploration<'r> {
     /// The effects that can fire.
     effects: &'r [RelaxedEffect],
+    /// The comparisons of the task.
+    comparisons: &'r [Comparison],
+    /// The values of the start state.
+    values: &'r [f64],
     /// How condition costs are combined.
     aggregate: Aggregate,
     /// Progress of each effect, by effect index.
@@ -199,7 +243,7 @@ struct Exploration<'r> {
 
 impl<'r> Exploration<'r> {
     /// An exploration that has reached no fact yet.
-    fn new(relaxed: &'r RelaxedTask<'_>, aggregate: Aggregate) -> Self {
+    fn new(relaxed: &'r RelaxedTask<'_>, aggregate: Aggregate, state: &'r State) -> Self {
         let num_facts = relaxed.needed_by.len();
         let progress = relaxed
             .effects
@@ -212,12 +256,15 @@ impl<'r> Exploration<'r> {
 
         Self {
             effects: &relaxed.effects,
+            comparisons: &relaxed.task.comparisons,
+            values: state.values(),
             aggregate,
             progress,
             queue: BinaryHeap::new(),
             result: RpgResult {
                 fact_cost: vec![f64::INFINITY; num_facts],
                 achiever: vec![None; num_facts],
+                repetitions: vec![1.0; num_facts],
             },
         }
     }
@@ -256,13 +303,36 @@ impl<'r> Exploration<'r> {
         }
     }
 
-    /// Reaches every fact that effect `index` adds. All its conditions must be settled.
-    fn fire(&mut self, index: usize) {
+    /// Reaches every fact that the effect adds and every comparison it can make true. All its conditions must be settled.
+    fn fire(&mut self, effect_index: usize) {
         let effects = self.effects;
-        let effect = &effects[index];
-        let cost = effect.cost + self.progress[index].cost;
+        let effect = &effects[effect_index];
+        let cost = effect.cost + self.progress[effect_index].cost;
         for &fact in &effect.adds {
             self.reach(fact, cost, Some(effect.achiever));
+        }
+
+        for &(index, change) in &effect.compares {
+            let comparison = &self.comparisons[index];
+            let times = self.repetitions(comparison, change);
+            let cost = times * effect.cost + self.progress[effect_index].cost;
+            if cost < self.result.fact_cost[comparison.fact.0] {
+                self.result.repetitions[comparison.fact.0] = times;
+                self.reach(comparison.fact.0, cost, Some(effect.achiever));
+            }
+        }
+    }
+
+    /// How many applications of an operator with `change` to count for `comparison`.
+    fn repetitions(&self, comparison: &Comparison, change: Change) -> f64 {
+        let Change::By(change) = change else {
+            return 1.0;
+        };
+        let times = (comparison.difference(self.values) / change).abs().ceil();
+        if self.aggregate == Aggregate::Sum && times.is_finite() {
+            times.max(1.0)
+        } else {
+            1.0
         }
     }
 }
@@ -274,7 +344,7 @@ mod tests {
     use rustc_hash::FxHashMap;
 
     use super::*;
-    use crate::task::{CondEffect, Fact, FactId, OpId, Operator, TaskMeta, TypeHierarchy};
+    use crate::task::{CondEffect, Fact, FactId, OpId, TaskMeta, TypeHierarchy};
 
     /// Number of facts in the generated tasks.
     const FACTS: usize = 8;
@@ -309,6 +379,7 @@ mod tests {
                 add,
                 del: State::new(FACTS),
                 conditional,
+                numeric: vec![],
                 cost,
             },
         )
@@ -326,6 +397,8 @@ mod tests {
             fact_index: FxHashMap::default(),
             operators,
             axioms: vec![],
+            fluents: vec![],
+            comparisons: vec![],
             init: State::new(FACTS),
             goal_pos: State::new(FACTS),
             goal_neg: State::new(FACTS),

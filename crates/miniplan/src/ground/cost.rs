@@ -2,6 +2,7 @@
 
 use pddl::{ActionDefinition, Domain, FluentExpression, FunctionHead, InitElement, Problem};
 use pddl::{AssignOp, ConditionalEffect, EffectCondition, PrimitiveEffect};
+use pddl::{BinaryComparison, EqualityAtomicFormula, FluentComparison, FunctionTerm, Term};
 use pddl::{MetricFluentExpression, Optimization, StructureDef};
 use rustc_hash::FxHashMap;
 
@@ -181,8 +182,49 @@ fn cost_increase(pe: &PrimitiveEffect) -> Option<&FluentExpression> {
     }
 }
 
+/// A numeric effect as `(operation, changed function, operand)`.
+pub(super) type NumericChange = (AssignOp, FunctionHead, FluentExpression);
+
+/// `effect` as a numeric effect, if it is one.
+///
+/// `(assign (f) (g))` can also assign an object, and that is how the parser reads it.
+pub(super) fn numeric_change(effect: &PrimitiveEffect) -> Option<NumericChange> {
+    match effect {
+        PrimitiveEffect::AssignNumericFluent(op, head, by) => {
+            Some((op.clone(), head.clone(), by.clone()))
+        }
+        PrimitiveEffect::AssignObjectFluent(target, Some(Term::Function(source))) => Some((
+            AssignOp::Assign,
+            function_head(target),
+            FluentExpression::Function(function_head(source)),
+        )),
+        _ => None,
+    }
+}
+
+/// `equality` as a numeric comparison, if both sides are functions. The parser reads
+/// `(= (f) (g))` as an equality of objects.
+pub(super) fn numeric_equality(equality: &EqualityAtomicFormula<Term>) -> Option<FluentComparison> {
+    let (Term::Function(first), Term::Function(second)) = (equality.first(), equality.second())
+    else {
+        return None;
+    };
+    let side = |term| FluentExpression::Function(function_head(term));
+
+    Some(FluentComparison::new(
+        BinaryComparison::Equal,
+        side(first),
+        side(second),
+    ))
+}
+
+/// The numeric reading of the function term `term`.
+fn function_head(term: &FunctionTerm) -> FunctionHead {
+    FunctionHead::WithTerms(term.symbol().clone(), term.terms().to_vec())
+}
+
 /// Every primitive effect of `ceffect`, those inside `forall` and `when` included.
-fn primitive_effects(ceffect: &ConditionalEffect) -> Vec<&PrimitiveEffect> {
+pub(super) fn primitive_effects(ceffect: &ConditionalEffect) -> Vec<&PrimitiveEffect> {
     match ceffect {
         ConditionalEffect::Effect(pe) => vec![pe],
         ConditionalEffect::Forall(forall) => {
@@ -198,8 +240,7 @@ fn primitive_effects(ceffect: &ConditionalEffect) -> Vec<&PrimitiveEffect> {
 /// Fails if an action changes the plan cost in a way [`ActionCost`] cannot express.
 ///
 /// Costs are read once, from `:init`. So `total-cost` may only be increased, and no action
-/// may change a numeric fluent that another cost reads. Changes to other numeric fluents
-/// are harmless: nothing reads them, as numeric conditions are rejected.
+/// may change a numeric fluent that another cost reads.
 ///
 /// # Errors
 ///
@@ -228,13 +269,13 @@ pub(crate) fn reject_changing_costs(domain: &Domain) -> Result<(), MiniplanError
         .collect();
 
     for (action, pe) in effects {
-        let PrimitiveEffect::AssignNumericFluent(op, head, _) = pe else {
+        let Some((op, head, _)) = numeric_change(pe) else {
             continue;
         };
 
         let action = action.symbol().to_string();
-        let changed = function_name(head);
-        if is_total_cost(head) && !matches!(op, AssignOp::Increase) {
+        let changed = function_name(&head);
+        if is_total_cost(&head) && !matches!(op, AssignOp::Increase) {
             return Err(MiniplanError::Unsupported(format!(
                 "change of `total-cost` other than `increase` in action `{action}`"
             )));
@@ -251,7 +292,7 @@ pub(crate) fn reject_changing_costs(domain: &Domain) -> Result<(), MiniplanError
 }
 
 /// The function `head` applies, without its arguments.
-fn function_name(head: &FunctionHead) -> &str {
+pub(super) fn function_name(head: &FunctionHead) -> &str {
     match head {
         FunctionHead::Simple(fs) | FunctionHead::WithTerms(fs, _) => fs,
     }

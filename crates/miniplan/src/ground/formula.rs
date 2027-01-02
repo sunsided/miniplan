@@ -6,10 +6,12 @@
 //! unknown object is an error instead of being dropped.
 
 use pddl::{AtomicFormula, FunctionTerm, GoalDescription, Literal, PredicateAtomicFormula, Term};
-use pddl::{EqualityAtomicFormula, Typed, Variable};
+use pddl::{BinaryComparison, EqualityAtomicFormula, FluentComparison, Typed, Variable};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::MiniplanError;
+use crate::ground::cost::numeric_equality;
+use crate::ground::numeric::{GroundComparison, Numerics};
 use crate::ground::statics::Statics;
 use crate::ground::types::{Binding, typed_params, visit_bindings};
 use crate::limits::SetupLimits;
@@ -52,6 +54,8 @@ pub(crate) struct Vocabulary<'a> {
     limits: &'a SetupLimits,
     /// Decides static atoms inside disjunctions; `None` until the initial facts are known.
     statics: Option<&'a Statics<'a>>,
+    /// Grounds comparisons; `None` if they are not supported.
+    pub(super) numerics: Option<&'a Numerics>,
 }
 
 impl<'a> Vocabulary<'a> {
@@ -70,6 +74,7 @@ impl<'a> Vocabulary<'a> {
             types,
             limits,
             statics: None,
+            numerics: None,
         }
     }
 
@@ -80,6 +85,14 @@ impl<'a> Vocabulary<'a> {
     {
         Vocabulary {
             statics: Some(statics),
+            ..self
+        }
+    }
+
+    /// This vocabulary, with the `numerics` that ground comparisons.
+    pub(super) fn with_numerics(self, numerics: &'a Numerics) -> Self {
+        Self {
+            numerics: Some(numerics),
             ..self
         }
     }
@@ -108,6 +121,21 @@ impl<'a> Vocabulary<'a> {
     ///
     /// Returns [`MiniplanError::Ground`] naming the atom and what is wrong with it.
     pub(crate) fn check(&self, atom: &Atom) -> Result<(), MiniplanError> {
+        self.check_against(&self.arities, "predicate", atom)
+    }
+
+    /// Checks that `atom` names something in `arities` with the right arity and only known
+    /// objects. `kind` says what `arities` declares.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Vocabulary::check`].
+    pub(super) fn check_against(
+        &self,
+        arities: &FxHashMap<String, usize>,
+        kind: &str,
+        atom: &Atom,
+    ) -> Result<(), MiniplanError> {
         let (predicate, args) = atom;
         let error = |what: String| {
             let shown = std::iter::once(predicate.as_str())
@@ -117,8 +145,8 @@ impl<'a> Vocabulary<'a> {
             Err(MiniplanError::Ground(format!("{what} in `({shown})`")))
         };
 
-        let Some(&arity) = self.arities.get(predicate) else {
-            return error(format!("undeclared predicate `{predicate}`"));
+        let Some(&arity) = arities.get(predicate) else {
+            return error(format!("undeclared {kind} `{predicate}`"));
         };
         if arity != args.len() {
             return error(format!(
@@ -229,8 +257,8 @@ impl<'a> Vocabulary<'a> {
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Ground`] for a numeric comparison, or an atom or equality over names that
-/// [`Vocabulary`] does not know, [`MiniplanError::Unsupported`] for a formula with too many
+/// Returns [`MiniplanError::Ground`] for an atom, equality or comparison over names that
+/// [`Vocabulary`] does not know, or any comparison if it has no [`Numerics`], [`MiniplanError::Unsupported`] for a formula with too many
 /// alternatives (see [`check_product`]), and the errors of
 /// [`Vocabulary::quantified_bindings`].
 pub(crate) fn walk_goal_description(
@@ -287,16 +315,16 @@ pub(crate) fn walk_goal_description(
 
             Ok(vocab.simplify(all))
         }
-        GoalDescription::FluentComparison(_) => Err(MiniplanError::Ground(
-            "numeric comparison in goal not supported in v1".into(),
-        )),
+        GoalDescription::FluentComparison(comparison) => {
+            walk_comparison(comparison, bindings, vocab)
+        }
     }
 }
 
 /// The negation of `gd`, with the `not` moved one level inwards.
 ///
-/// A numeric comparison comes back unchanged. That is safe because the grounder and the
-/// lifter reject every comparison, negated or not.
+/// The negation of a comparison is the opposite comparison, such as `<` for `>=`, and a
+/// disjunction of `<` and `>` for `=`. So neither holds if a side is undefined.
 pub(crate) fn negated(gd: &GoalDescription) -> GoalDescription {
     let not = |gd: &GoalDescription| GoalDescription::Not(Box::new(gd.clone()));
 
@@ -320,22 +348,42 @@ pub(crate) fn negated(gd: &GoalDescription) -> GoalDescription {
         GoalDescription::Exists(vars, body) => {
             GoalDescription::ForAll(vars.clone(), Box::new(not(body)))
         }
-        GoalDescription::FluentComparison(_) => gd.clone(),
+        GoalDescription::FluentComparison(comparison) => negated_comparison(comparison),
+    }
+}
+
+/// The opposite of `comparison`; see [`negated`].
+fn negated_comparison(comparison: &FluentComparison) -> GoalDescription {
+    let with = |operator| {
+        let (first, second) = (comparison.first().clone(), comparison.second().clone());
+        GoalDescription::FluentComparison(FluentComparison::new(operator, first, second))
+    };
+
+    match comparison.comparison() {
+        BinaryComparison::GreaterThan => with(BinaryComparison::LessThanOrEqual),
+        BinaryComparison::LessThan => with(BinaryComparison::GreaterOrEqual),
+        BinaryComparison::GreaterOrEqual => with(BinaryComparison::LessThan),
+        BinaryComparison::LessThanOrEqual => with(BinaryComparison::GreaterThan),
+        BinaryComparison::Equal => GoalDescription::Or(vec![
+            with(BinaryComparison::LessThan),
+            with(BinaryComparison::GreaterThan),
+        ]),
     }
 }
 
 /// Converts an atomic formula, or its negation when `!positive`, into
 /// disjunctive normal form.
 ///
-/// A predicate yields one conjunction with the checked atom. An equality is a
+/// A predicate yields one conjunction with the checked atom. An equality of two functions is
+/// a comparison, see [`numeric_equality`]. An equality of objects is a
 /// constraint rather than a fact and is decided right away: trivially true or
 /// unsatisfiable (no conjunction), depending on whether both sides ground to
 /// the same name.
 ///
 /// # Errors
 ///
-/// Returns the error of [`Vocabulary::check`] for the atom or of
-/// [`Vocabulary::equality_holds`].
+/// Returns the error of [`Vocabulary::check`] for the atom, of
+/// [`Vocabulary::equality_holds`] or of [`walk_comparison`].
 fn walk_atomic_formula(
     af: &AtomicFormula<Term>,
     positive: bool,
@@ -343,11 +391,25 @@ fn walk_atomic_formula(
     vocab: &Vocabulary<'_>,
 ) -> Result<Vec<LiteralSet>, MiniplanError> {
     match af {
-        AtomicFormula::Equality(eq) => Ok(if vocab.equality_holds(eq, bindings)? == positive {
-            vec![LiteralSet::default()]
-        } else {
-            vec![]
-        }),
+        AtomicFormula::Equality(eq) => {
+            if vocab.numerics.is_some()
+                && let Some(comparison) = numeric_equality(eq)
+            {
+                let comparison = if positive {
+                    GoalDescription::FluentComparison(comparison)
+                } else {
+                    negated_comparison(&comparison)
+                };
+
+                return walk_goal_description(&comparison, bindings, vocab);
+            }
+
+            Ok(if vocab.equality_holds(eq, bindings)? == positive {
+                vec![LiteralSet::default()]
+            } else {
+                vec![]
+            })
+        }
         AtomicFormula::Predicate(pred) => {
             let atom = ground_atom(pred, bindings);
             vocab.check(&atom)?;
@@ -361,6 +423,34 @@ fn walk_atomic_formula(
             Ok(vec![set])
         }
     }
+}
+
+/// Converts a comparison into disjunctive normal form: one conjunction with the atom that
+/// stands for it, or its truth value if no action can change it.
+///
+/// # Errors
+///
+/// Returns [`MiniplanError::Ground`] if `vocab` has no [`Numerics`], and the errors of
+/// [`Numerics::comparison`].
+fn walk_comparison(
+    comparison: &FluentComparison,
+    bindings: &[Binding],
+    vocab: &Vocabulary<'_>,
+) -> Result<Vec<LiteralSet>, MiniplanError> {
+    let Some(numerics) = vocab.numerics else {
+        return Err(MiniplanError::Ground(
+            "numeric comparisons are not supported here".into(),
+        ));
+    };
+
+    Ok(match numerics.comparison(comparison, bindings, vocab)? {
+        GroundComparison::Decided(true) => vec![LiteralSet::default()],
+        GroundComparison::Decided(false) => vec![],
+        GroundComparison::Atom(atom) => vec![LiteralSet {
+            pos: vec![atom],
+            neg: vec![],
+        }],
+    })
 }
 
 /// Grounds a predicate application under `bindings` into an [`Atom`].

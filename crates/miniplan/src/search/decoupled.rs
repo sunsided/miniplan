@@ -3,6 +3,7 @@
 use decoupled_search::{Config, Factoring, LmCutHeuristic, Outcome};
 
 use crate::error::MiniplanError;
+use crate::finite_domain::reject_numeric;
 use crate::finite_domain::{Changing, Encoding};
 use crate::search::outcome::{Budget, Cancel, plan_from_ops};
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
@@ -68,6 +69,7 @@ impl Decoupled {
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start_until(limits, cancel);
         let unstarted = SearchStats::default();
+        reject_numeric(task)?;
         let Some(changing) = Changing::new(Encoding::with_mutex_groups(task)) else {
             return Ok(budget.unsolvable(unstarted));
         };

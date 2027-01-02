@@ -10,6 +10,7 @@ mod mutex;
 use rustc_hash::FxHashSet;
 use sas_plus::{Axiom, Effect, Fact, Operator, State as SasState, Task as SasTask, Variable};
 
+use crate::error::MiniplanError;
 use crate::task::{self, OpId, State, Task};
 
 pub(crate) use changing::Changing;
@@ -47,6 +48,9 @@ impl Encoding {
         for axiom in &task.axioms {
             alone.set(axiom.head, true);
         }
+        for comparison in &task.comparisons {
+            alone.set(comparison.fact, true);
+        }
         let mut candidates = mutex::groups(task);
         let mut free: FxHashSet<usize> = (0..task.facts.len()).collect();
         for fact in alone.0.ones() {
@@ -70,7 +74,10 @@ impl Encoding {
     }
 
     /// Encodes `task` with one variable per group. `groups` partitions the facts, and at most
-    /// one fact of a group holds in any reachable state. A fact some condition needs to be
+    /// one fact of a group holds in any reachable state.
+    ///
+    /// SAS+ has no numbers. A comparison becomes a derived fact that always holds, so the
+    /// result is only good for a lower bound; see [`reject_numeric`]. A fact some condition needs to be
     /// false, or that is derived, is alone in its group.
     fn new(task: &Task, groups: Vec<Vec<usize>>) -> Self {
         let mut encoding = Self {
@@ -98,6 +105,15 @@ impl Encoding {
         encoding.task.initial = encoding.state(&task.init);
         for axiom in &task.axioms {
             encoding.push_axiom(axiom);
+        }
+        for comparison in &task.comparisons {
+            let always = task::Axiom {
+                head: comparison.fact,
+                pos: State::empty(),
+                neg: State::empty(),
+                layer: 0,
+            };
+            encoding.push_axiom(&always);
         }
         encoding.task.goal = encoding.conditions(&task.goal_pos, &task.goal_neg);
         (encoding.operator_ids, encoding.task.operators) = task
@@ -216,6 +232,21 @@ impl Encoding {
                 fact: self.falsified(fact),
             });
         }
+    }
+}
+
+/// Rejects tasks with numeric conditions, which [`Encoding`] does not represent exactly.
+///
+/// # Errors
+///
+/// Returns [`MiniplanError::Unsupported`] if `task` has comparisons.
+pub(crate) fn reject_numeric(task: &Task) -> Result<(), MiniplanError> {
+    if task.comparisons.is_empty() {
+        Ok(())
+    } else {
+        Err(MiniplanError::Unsupported(
+            "numeric conditions, in this planner or in proofs".into(),
+        ))
     }
 }
 

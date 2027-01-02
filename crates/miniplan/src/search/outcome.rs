@@ -14,6 +14,7 @@ use std::time::Instant;
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
+use crate::finite_domain::reject_numeric;
 use crate::limits::over_memory;
 use crate::plan::{Plan, PlanStep};
 use crate::search::regression::Subgoal;
@@ -230,18 +231,20 @@ pub(super) fn plan_through(
     plan_from_ops(&ops, task)
 }
 
-/// Rejects tasks with conditional effects or derived facts, which planners that work backwards
+/// Rejects tasks with conditional effects, numeric conditions or derived facts, which planners that work backwards
 /// from the goal cannot handle.
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::UnsupportedConditionalEffects`] if any operator of `task` has a
-/// conditional effect, and [`MiniplanError::Unsupported`] if `task` has axioms.
+/// conditional effect, and [`MiniplanError::Unsupported`] if `task` has axioms or
+/// comparisons.
 pub(super) fn reject_irreversible(task: &Task) -> Result<(), MiniplanError> {
     if task.operators.iter().any(|op| !op.conditional.is_empty()) {
         return Err(MiniplanError::UnsupportedConditionalEffects);
     }
 
+    reject_numeric(task)?;
     if !task.axioms.is_empty() {
         return Err(MiniplanError::Unsupported(
             "derived predicates that actions change, in this planner".into(),

@@ -3,6 +3,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ground::formula::{Atom, LiteralSet};
+use crate::ground::numeric::is_comparison;
 use crate::task::Fact;
 
 /// The static facts of a task: those of predicates that neither an action nor a rule over
@@ -15,6 +16,12 @@ pub(super) struct Statics<'a> {
 }
 
 impl Statics<'_> {
+    /// Whether the truth of atoms of `predicate` can change. Comparisons of fixed numbers are
+    /// decided before, so the remaining ones can.
+    fn changes(&self, predicate: &str) -> bool {
+        is_comparison(predicate) || self.fluent.contains(predicate)
+    }
+
     /// Whether `literals` can ever hold: no static positive atom is false in the
     /// initial state.
     ///
@@ -26,7 +33,7 @@ impl Statics<'_> {
 
     /// Whether `atom` can ever hold: its predicate is fluent, or it is an initial fact.
     pub(super) fn can_hold(&self, (predicate, args): Atom) -> bool {
-        self.fluent.contains(&predicate) || self.init.contains(&Fact { predicate, args })
+        self.changes(&predicate) || self.init.contains(&Fact { predicate, args })
     }
 
     /// Simplifies a disjunction of conjunctions: true if one of them always holds, otherwise
@@ -61,7 +68,7 @@ impl Statics<'_> {
 
     /// The truth value of a static `atom`, or `None` for a fluent one.
     fn value(&self, (predicate, args): &Atom) -> Option<bool> {
-        if self.fluent.contains(predicate) {
+        if self.changes(predicate) {
             return None;
         }
 

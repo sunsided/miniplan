@@ -6,6 +6,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use crate::numeric::{Comparison, NumericEffect};
 use fixedbitset::FixedBitSet;
 use rustc_hash::FxHashMap;
 
@@ -110,23 +111,24 @@ pub struct CondEffect {
     pub del: State,
 }
 
-/// A set of facts represented as a bitset.
+/// A set of facts represented as a bitset, and the values of the numeric fluents.
 ///
-/// Used both for states (which facts are true) and for goal specifications.
+/// Used both for states (which facts are true) and for goal specifications, which have no
+/// values.
 #[derive(Clone)]
-pub struct State(pub FixedBitSet);
+pub struct State(pub FixedBitSet, pub(crate) Vec<f64>);
 
 impl State {
     /// Create a new state with the given number of facts.
     #[must_use]
     pub fn new(size: usize) -> Self {
-        State(FixedBitSet::with_capacity(size))
+        State(FixedBitSet::with_capacity(size), Vec::new())
     }
 
     /// Create an empty state (zero capacity).
     #[must_use]
     pub fn empty() -> Self {
-        State(FixedBitSet::new())
+        State(FixedBitSet::new(), Vec::new())
     }
 
     /// Set or clear a fact in this state.
@@ -144,6 +146,13 @@ impl State {
         self.0.contains(id.0)
     }
 
+    /// The values of the numeric fluents, in the order of [`Task::fluents`]. A fluent without
+    /// a value is NaN.
+    #[must_use]
+    pub fn values(&self) -> &[f64] {
+        &self.1
+    }
+
     /// Returns the number of bits in the bitset.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -156,7 +165,14 @@ impl State {
         self.0.is_empty()
     }
 
-    /// Check if an operator's preconditions are satisfied in this state.
+    /// Check if an operator's preconditions are satisfied in this state, and its numeric
+    /// effects defined.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `op` has numeric effects and the state has fewer values than the task has
+    /// fluents. States reached from [`Task::init`] have all of them, those from [`State::new`]
+    /// none.
     #[must_use]
     pub fn applicable(&self, op: &Operator) -> bool {
         for bit in op.pre_pos.0.ones() {
@@ -169,7 +185,9 @@ impl State {
                 return false;
             }
         }
-        true
+
+        let mut effects = op.numeric.iter();
+        effects.all(|effect| effect.value.evaluate(&self.1).is_finite())
     }
 
     /// Apply an operator to produce the resulting state.
@@ -178,6 +196,11 @@ impl State {
     /// fact the operator both adds and deletes ends up true. Conditional effects fire when
     /// their condition holds in `self`, the state before the operator, and take part in the
     /// same two phases.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `op` changes a numeric fluent for which the state has no entry, as for
+    /// [`State::applicable`], or a fact that is not below [`State::len`].
     #[must_use]
     pub fn apply(&self, op: &Operator) -> Self {
         let fired: Vec<&CondEffect> = op
@@ -208,6 +231,11 @@ impl State {
             next.0.set(bit, true);
         }
 
+        for effect in &op.numeric {
+            // Adding 0 turns -0 into 0, so that equal states have equal bits.
+            next.1[effect.fluent] = effect.value.evaluate(&self.1) + 0.0;
+        }
+
         next
     }
 
@@ -234,6 +262,12 @@ impl PartialEq for State {
             return false;
         }
         self.0.ones().eq(other.0.ones())
+            && self.1.len() == other.1.len()
+            && self
+                .1
+                .iter()
+                .zip(&other.1)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
     }
 }
 
@@ -242,12 +276,20 @@ impl Eq for State {}
 impl Hash for State {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.as_slice().hash(state);
+        for value in &self.1 {
+            value.to_bits().hash(state);
+        }
     }
 }
 
 impl fmt::Debug for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "State({:?})", self.0.ones().collect::<Vec<_>>())
+        let facts: Vec<usize> = self.0.ones().collect();
+        if self.1.is_empty() {
+            write!(f, "State({facts:?})")
+        } else {
+            write!(f, "State({facts:?}, {:?})", self.1)
+        }
     }
 }
 
@@ -268,6 +310,8 @@ pub struct Operator {
     pub del: State,
     /// Conditional effects.
     pub conditional: Vec<CondEffect>,
+    /// Changes of numeric fluents, at most one per fluent.
+    pub numeric: Vec<NumericEffect>,
     /// The cost of executing this operator.
     pub cost: u32,
 }
@@ -312,6 +356,10 @@ pub struct Task {
     pub fact_index: FxHashMap<Fact, FactId>,
     /// All grounded operators.
     pub operators: Vec<Operator>,
+    /// The numeric fluents that operators change and conditions depend on.
+    pub fluents: Vec<Fact>,
+    /// The comparisons that conditions, the goal or axioms need.
+    pub comparisons: Vec<Comparison>,
     /// The rules of the derived facts, sorted by [`Axiom::layer`].
     pub axioms: Vec<Axiom>,
     /// The initial state, derived facts included.
@@ -350,8 +398,14 @@ impl Task {
         next
     }
 
-    /// Recomputes every derived fact of `state` from its other facts.
+    /// Recomputes the facts of comparisons and every derived fact of `state` from its values
+    /// and other facts.
     pub fn derive(&self, state: &mut State) {
+        for comparison in &self.comparisons {
+            let holds = comparison.holds(&state.1);
+            state.set(comparison.fact, holds);
+        }
+
         // shortcut: rescans a layer until no axiom fires, index the axioms by their conditions
         // if tasks with many thousands of them matter.
         for axiom in &self.axioms {
@@ -397,6 +451,7 @@ mod tests {
             add: state(add),
             del: state(del),
             conditional,
+            numeric: vec![],
             cost: 1,
         }
     }

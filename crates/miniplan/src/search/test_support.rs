@@ -47,6 +47,8 @@ pub(super) fn make_test_task(
         fact_index,
         operators,
         axioms: vec![],
+        fluents: vec![],
+        comparisons: vec![],
         init: state_of(init_bits, num_facts),
         goal_pos: state_of(goal_pos_bits, num_facts),
         goal_neg: state_of(goal_neg_bits, num_facts),
@@ -79,6 +81,7 @@ pub(super) fn make_op(
         add: state_of(add, OP_STATE_SIZE),
         del: state_of(del, OP_STATE_SIZE),
         conditional: vec![],
+        numeric: vec![],
         cost,
     }
 }
