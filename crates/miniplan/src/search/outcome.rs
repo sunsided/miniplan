@@ -137,23 +137,23 @@ impl<'l> Budget<'l> {
     }
 }
 
-/// Builds a [`Plan`] that applies `ops` in order, summing their costs.
+/// Builds a [`Plan`] that applies `ops` in order, with the cost that [`Task::metric`] gives it.
 ///
 /// Operator ids not present in `task` are skipped.
 pub(super) fn plan_from_ops(ops: &[OpId], task: &Task) -> Plan {
     let mut plan = Plan::new();
-    let mut total_cost = 0.0;
+    let mut total_cost = 0;
     for &op_id in ops {
         if let Some(op) = task.operators.get(op_id.0) {
             plan.steps.push(PlanStep {
                 op_id: Some(op_id),
                 op_name: op.name.clone(),
             });
-            total_cost += f64::from(op.cost);
+            total_cost += u64::from(op.cost);
         }
     }
 
-    plan.cost = total_cost;
+    plan.cost = task.metric.plan_cost(total_cost);
     plan
 }
 

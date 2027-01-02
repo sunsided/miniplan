@@ -55,6 +55,16 @@ fn condition() -> impl Strategy<Value = String> {
     })
 }
 
+/// A metric in which every action of [`source`] has a fixed cost.
+fn metric() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec![
+        "(total-cost)",
+        "(total-time)",
+        "(+ (* 2 (total-cost)) (total-time))",
+        "(+ (* 0.25 (unread)) (/ (total-cost) 10) 7)",
+    ])
+}
+
 /// A random task with few reachable states: every action keeps `(x)`, `(y)` and `(z)` small.
 fn source() -> impl Strategy<Value = String> {
     let action = (
@@ -65,46 +75,53 @@ fn source() -> impl Strategy<Value = String> {
         0..4,
     );
 
-    (vec(action, 1..5), vec(condition(), 1..3), 0..3, 0..3).prop_filter_map(
-        "no goal has alternatives",
-        |(actions, goal, x, y)| {
-            if goal.iter().any(|goal| goal.starts_with("(not (=")) {
-                return None;
-            }
+    (
+        vec(action, 1..5),
+        vec(condition(), 1..3),
+        0..3,
+        0..3,
+        metric(),
+    )
+        .prop_filter_map(
+            "no goal has alternatives",
+            |(actions, goal, x, y, metric)| {
+                if goal.iter().any(|goal| goal.starts_with("(not (=")) {
+                    return None;
+                }
 
-            let mut source = String::from(
-                "(define (domain d)
+                let mut source = String::from(
+                    "(define (domain d)
                    (:requirements :adl :numeric-fluents :derived-predicates :action-costs)
                    (:predicates (p))
                    (:functions (x) (y) (z) (step) (unread) (total-cost))
                    (:derived (high) (or (> (x) 2) (and (p) (>= (y) 1))))
                    (:derived (low) (and (not (high)) (< (y) 1)))",
-            );
-            for (i, (conditions, first, second, toggles, cost)) in actions.iter().enumerate() {
-                let conditions = conditions.join(" ");
-                let toggle = if *toggles { "(p)" } else { "(not (p))" };
-                write!(
-                    source,
-                    "(:action a{i} :parameters ()
+                );
+                for (i, (conditions, first, second, toggles, cost)) in actions.iter().enumerate() {
+                    let conditions = conditions.join(" ");
+                    let toggle = if *toggles { "(p)" } else { "(not (p))" };
+                    write!(
+                        source,
+                        "(:action a{i} :parameters ()
                        :precondition (and (<= (x) 3) (>= (x) (- 1)) (<= (y) 3) (>= (y) (- 2))
                           (<= (z) 2) (>= (z) (- 2)) {conditions})
                        :effect (and {first} {second} {toggle} (increase (total-cost) {cost})))"
+                    )
+                    .expect("writing to a string cannot fail");
+                }
+
+                let goal = goal.join(" ");
+                write!(
+                    source,
+                    ") (define (problem q) (:domain d)
+                   (:init (= (x) {x}) (= (y) {y}) (= (z) 0) (= (step) 1) (= (unread) 3))
+                   (:goal (and {goal})) (:metric minimize {metric}))"
                 )
                 .expect("writing to a string cannot fail");
-            }
 
-            let goal = goal.join(" ");
-            write!(
-                source,
-                ") (define (problem q) (:domain d)
-                   (:init (= (x) {x}) (= (y) {y}) (= (z) 0) (= (step) 1) (= (unread) 0))
-                   (:goal (and {goal})) (:metric minimize (total-cost)))"
-            )
-            .expect("writing to a string cannot fail");
-
-            Some(source)
-        },
-    )
+                Some(source)
+            },
+        )
 }
 
 /// The plan for `source` by `planner`, checked with the validator, or `None` if there is none.
@@ -253,6 +270,137 @@ fn numeric_conditions_of_when() {
     assert!(error(&small(unknown, "", "(done)")).contains("undeclared numeric function `nope`"));
     let arity = "(:action go :parameters () :precondition (> (h) 1) :effect (done))";
     assert!(error(&small(arity, "", "(done)")).contains("takes 1 arguments"));
+}
+
+/// The cost of the best plan for the problem with `actions`, `init` and `metric`, whose goal is
+/// `(done)`, or the error.
+fn best_cost(actions: &str, init: &str, metric: &str) -> Result<f64, String> {
+    let goal = format!("(done)) (:metric {metric}");
+    let source = small(actions, init, &goal);
+    let (domain, problem) = load_combined_str(&source).expect("parses");
+    ground(&domain, &problem).map_err(|error| error.to_string())?;
+
+    let plan = solve(&source, &mut Astar::new(Box::new(HMax))).expect("solvable");
+    Ok(plan.cost)
+}
+
+/// A metric is a weighted sum of fluents and steps, starts at its initial value and may have
+/// fractions.
+#[test]
+fn metrics_weigh_fluents_and_steps() {
+    let routes = "(:action long1 :parameters () :effect (p))
+                  (:action long2 :parameters () :precondition (p) :effect (done))
+                  (:action short :parameters () :effect (and (done) (increase (f) (h a))))";
+    let init = "(= (f) 2) (= (h a) 1.75)";
+    let cost = |metric| best_cost(routes, init, metric);
+
+    assert_eq!(cost("minimize (f)"), Ok(2.0));
+    assert_eq!(cost("minimize (total-time)"), Ok(1.0));
+    assert_eq!(cost("minimize (+ (f) (* 2 (total-time)))"), Ok(5.75));
+    assert_eq!(cost("minimize (+ (f) (* 0.5 (total-time)))"), Ok(3.0));
+}
+
+/// The cost of `(go)` for a metric that sums `(f)` and `total-cost`, which `(go)` raises by
+/// `by`. Another action changes `(g)`.
+fn summed_cost(by: &str) -> Result<f64, String> {
+    let actions = format!(
+        "(:action go :parameters () :effect (and (done) (increase (f) 1) (increase (total-cost) {by})))
+         (:action other :parameters () :effect (increase (g) 1))"
+    );
+    let source = small(
+        &actions,
+        "(= (f) 0) (= (g) 1) (= (h a) 4) (= (total-cost) 0)",
+        "(done)) (:metric minimize (+ (f) (total-cost))",
+    );
+    let source = source.replace("(:functions", "(:functions (total-cost)");
+    let (domain, problem) = load_combined_str(&source).expect("parses");
+    ground(&domain, &problem).map_err(|error| error.to_string())?;
+
+    Ok(solve(&source, &mut Astar::new(Box::new(HMax)))
+        .expect("solvable")
+        .cost)
+}
+
+/// Every function of a metric counts, and an effect on one may not read a fluent that only
+/// another action changes.
+#[test]
+fn metrics_follow_every_function_they_read() {
+    assert_eq!(summed_cost("2"), Ok(3.0));
+    assert_eq!(summed_cost("(h a)"), Ok(5.0));
+    let error = summed_cost("(g)").expect_err("is rejected");
+    assert!(error.contains("depends on the state"), "{error}");
+}
+
+/// `total-cost` may change in any way if the metric does not read it.
+#[test]
+fn an_unread_total_cost_is_free_to_change() {
+    for effect in [
+        "(assign (total-cost) 3)",
+        "(decrease (total-cost) 3)",
+        "(increase (total-cost) (g))",
+        "(when (p) (increase (total-cost) 1))",
+    ] {
+        let actions = format!(
+            "(:action go :parameters () :effect (and (done) (increase (f) 1) {effect}))
+             (:action other :parameters () :effect (and (p) (increase (g) 1)))"
+        );
+        let init = "(= (f) 0) (= (g) 0) (= (total-cost) 0)";
+        let source = small(&actions, init, "(done)) (:metric minimize (f)");
+        let source = source.replace("(:functions", "(:functions (total-cost)");
+        let plan = solve(&source, &mut Astar::new(Box::new(HMax))).expect("solvable");
+        assert_eq!(plan.cost, 1.0, "{effect}");
+    }
+}
+
+/// A domain that declares `total-time` means its own function, not the number of steps.
+#[test]
+fn a_declared_total_time_is_an_ordinary_function() {
+    let source = small(
+        "(:action go :parameters () :effect (and (done) (increase (total-time) 5)))",
+        "(= (total-time) 2)",
+        "(done)) (:metric minimize (total-time)",
+    );
+    let source = source.replace("(:functions", "(:functions (total-time)");
+    let plan = solve(&source, &mut Astar::new(Box::new(HMax))).expect("solvable");
+    assert_eq!(plan.cost, 7.0);
+}
+
+/// The bound of a proof counts units of operator cost, without the initial metric.
+#[test]
+fn proofs_bound_fractional_costs() {
+    let source = small(
+        "(:action go :parameters () :effect (and (done) (increase (f) 0.5)))",
+        "(= (f) 2)",
+        "(done)) (:metric minimize (f)",
+    );
+    let (domain, problem) = load_combined_str(&source).expect("parses");
+    let task = ground(&domain, &problem).expect("grounds");
+    let proof = |bound| prove_lower_bound(&task, bound, &SearchLimits::default());
+
+    assert_eq!(task.metric.plan_cost(5), 2.5);
+    assert!(proof(5).expect("supported").is_some());
+    assert!(proof(6).expect("supported").is_none());
+}
+
+/// A metric whose change per action is not fixed, or that an action lowers, is rejected.
+#[test]
+fn metrics_without_fixed_costs_are_rejected() {
+    let go = |effect| format!("(:action go :parameters () :effect (and (done) {effect}))");
+    let error =
+        |effect, init, metric| best_cost(&go(effect), init, metric).expect_err("is rejected");
+    let init = "(= (f) 2) (= (g) 1)";
+
+    let by_state = "(increase (f) (g)) (increase (g) 1)";
+    assert!(error(by_state, init, "minimize (f)").contains("depends on the state"));
+    assert!(error("(assign (f) 0)", init, "minimize (f)").contains("depends on the state"));
+    assert!(error("(decrease (f) 1)", init, "minimize (f)").contains("lowers the plan cost"));
+    let product = "minimize (* (f) (g))";
+    assert!(error(by_state, init, product).contains("depends on the state"));
+    assert!(error("(when (p) (increase (f) 1))", init, "minimize (f)").contains("`when`"));
+    assert!(error("(increase (f) (/ 1 3))", init, "minimize (f)").contains("decimal places"));
+    assert!(error("(increase (f) 1)", init, "maximize (f)").contains("`maximize`"));
+    assert!(error("(increase (f) 1)", "", "minimize (f)").contains("no value in `:init`"));
+    assert!(error("(increase (f) 1)", init, "minimize (nope)").contains("undeclared"));
 }
 
 /// Planners that cannot read comparisons, and proofs, reject the task instead of ignoring

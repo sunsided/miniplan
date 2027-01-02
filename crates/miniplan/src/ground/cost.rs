@@ -7,8 +7,7 @@ use pddl::{MetricFluentExpression, Optimization, StructureDef};
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
-use crate::ground::formula::{Atom, term_to_string};
-use crate::ground::types::Binding;
+use crate::ground::formula::Atom;
 
 /// The numeric fluents of a problem's `:init`, as `(function, arguments) -> value`.
 pub(crate) type NumericValues = FxHashMap<Atom, f64>;
@@ -19,8 +18,7 @@ pub(crate) enum ActionCost {
     /// The same cost for every binding: the increase's constant, or [`default_cost`] when
     /// the action does not increase `total-cost`.
     Constant(u32),
-    /// The value of a numeric fluent such as `(dist ?a ?b)`, looked up in `:init` per
-    /// binding.
+    /// The value of a numeric fluent such as `(dist ?a ?b)`, which differs between bindings.
     Fluent(FunctionHead),
 }
 
@@ -72,49 +70,6 @@ impl ActionCost {
 
         Ok(cost.unwrap_or(Self::Constant(default_cost)))
     }
-
-    /// The cost of the action under `bindings`, or `None` if its fluent has no value there.
-    /// PDDL forbids an action whose effect reads an undefined fluent, so it has no operator.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`MiniplanError::Ground`] when `:init` gives the function no value for any
-    /// arguments, which is more likely a mistake than intended, or when the value is not a
-    /// whole number in `0..=u32::MAX`.
-    pub(crate) fn ground(
-        &self,
-        bindings: &[Binding],
-        values: &NumericValues,
-        action_name: &str,
-    ) -> Result<Option<u32>, MiniplanError> {
-        let head = match self {
-            Self::Constant(cost) => return Ok(Some(*cost)),
-            Self::Fluent(head) => head,
-        };
-
-        let key: Atom = match head {
-            FunctionHead::Simple(fs) => (fs.to_string(), Vec::new()),
-            FunctionHead::WithTerms(fs, terms) => (
-                fs.to_string(),
-                terms.iter().map(|t| term_to_string(t, bindings)).collect(),
-            ),
-        };
-        let Some(&value) = values.get(&key) else {
-            if values.keys().any(|(function, _)| *function == key.0) {
-                return Ok(None);
-            }
-
-            let shown = std::iter::once(key.0.as_str())
-                .chain(key.1.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(" ");
-            return Err(MiniplanError::Ground(format!(
-                "cost `({shown})` of action '{action_name}' has no value in :init"
-            )));
-        };
-
-        whole_cost(value, action_name).map(Some)
-    }
 }
 
 /// The cost of an action that does not increase `total-cost`.
@@ -125,12 +80,12 @@ pub(crate) fn default_cost(problem: &Problem) -> u32 {
     u32::from(problem.metric_spec().is_none())
 }
 
-/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only
-/// cost the planners accumulate.
+/// Checks that the problem's `:metric`, if any, is `(minimize (total-cost))`, the only one the
+/// lifted planners support. Grounding reads the metric in [`crate::ground::metric`] instead.
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::Unsupported`] for any other metric: plans that minimize
+/// Returns [`MiniplanError::Unsupported`] for any other metric: lifted plans that minimize
 /// `total-cost` would not be optimal for it.
 pub(crate) fn check_metric(problem: &Problem) -> Result<(), MiniplanError> {
     let Some(metric) = problem.metric_spec() else {

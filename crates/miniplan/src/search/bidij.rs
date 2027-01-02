@@ -27,10 +27,9 @@ use std::mem;
 use rustc_hash::FxHashMap;
 
 use crate::error::MiniplanError;
-use crate::plan::Plan;
 use crate::search::meet::MeetIndex;
 use crate::search::open_list::{OpenEntry, prefer_forward};
-use crate::search::outcome::{Budget, ParentMap, ROOT_OP, reject_irreversible};
+use crate::search::outcome::{Budget, ParentMap, ROOT_OP, plan_from_ops, reject_irreversible};
 use crate::search::regression::{Subgoal, can_regress, regress};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
@@ -85,7 +84,7 @@ impl Planner for BiDij {
         reject_irreversible(task)?;
 
         if task.init.satisfies(&task.goal_pos, &task.goal_neg) {
-            return Ok(budget.plan(Plan::new(), SearchStats::default()));
+            return Ok(budget.plan(plan_from_ops(&[], task), SearchStats::default()));
         }
 
         Ok(Search::new(task, budget).run())

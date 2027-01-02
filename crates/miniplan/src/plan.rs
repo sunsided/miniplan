@@ -11,8 +11,8 @@
 //! The [`Plan`] struct carries two invariants:
 //!
 //! - `steps` records *which* grounded operators to apply and in what order.
-//! - `cost` is the numeric sum of the executed operators' costs, so empty
-//!   plans always have `cost == 0.0`.
+//! - `cost` is the value of the problem's `:metric`, or the sum of the action costs
+//!   without one. It is 0 for an empty plan unless the metric starts higher.
 //!
 //! The [`Display`](std::fmt::Display) impl on [`Plan`] emits a PDDL-style
 //! human-readable format.

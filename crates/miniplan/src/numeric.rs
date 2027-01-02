@@ -13,7 +13,7 @@ use crate::task::FactId;
 
 /// Relative difference below which two numbers count as equal. The plan validator uses the
 /// same one.
-const TOLERANCE: f64 = 1e-12;
+pub(crate) const TOLERANCE: f64 = 1e-12;
 
 /// An arithmetic expression over the numeric fluents of a task.
 #[derive(Debug, Clone, PartialEq)]

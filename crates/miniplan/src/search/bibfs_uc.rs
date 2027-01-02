@@ -15,7 +15,9 @@ use std::mem;
 
 use crate::error::MiniplanError;
 use crate::plan::Plan;
-use crate::search::outcome::{Budget, ParentMap, ROOT_OP, plan_through, reject_irreversible};
+use crate::search::outcome::{
+    Budget, ParentMap, ROOT_OP, plan_from_ops, plan_through, reject_irreversible,
+};
 use crate::search::regression::{Subgoal, can_regress, regress};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
@@ -70,7 +72,7 @@ impl Planner for BibfsUc {
         reject_irreversible(task)?;
 
         if task.init.satisfies(&task.goal_pos, &task.goal_neg) {
-            return Ok(budget.plan(Plan::new(), SearchStats::default()));
+            return Ok(budget.plan(plan_from_ops(&[], task), SearchStats::default()));
         }
 
         Ok(Search::new(task, budget).run())

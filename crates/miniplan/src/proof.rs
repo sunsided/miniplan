@@ -66,8 +66,14 @@ pub struct BoundProof {
     pub derivation: String,
 }
 
-/// Proves that every plan of `task` costs at least `bound`. Returns `None` if a plan is
-/// cheaper.
+/// Proves that the operators of every plan of `task` cost at least `bound` together. Returns
+/// `None` if a plan is cheaper.
+///
+/// `bound` counts in the units of [`Task::metric`], like [`Operator::cost`]:
+/// [`Metric::plan_cost`] turns it into a value of the metric.
+///
+/// [`Operator::cost`]: crate::task::Operator::cost
+/// [`Metric::plan_cost`]: crate::task::Metric::plan_cost
 ///
 /// The states to visit are about those of an A* search with h^max up to `bound`, whichever
 /// planner found the bound. The derivation can take hundreds of megabytes. `limits` apply to this work alone; [`SearchLimits::node_budget`] is ignored.

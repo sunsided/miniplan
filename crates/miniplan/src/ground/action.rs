@@ -8,15 +8,14 @@ use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
 use crate::ground::axiom::ground_axioms;
-use crate::ground::cost::{
-    ActionCost, NumericValues, check_metric, default_cost, numeric_values, reject_changing_costs,
-};
+use crate::ground::cost::numeric_values;
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
 use crate::ground::formula::{
     Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
 };
+use crate::ground::metric::PlanMetric;
 use crate::ground::numeric::Numerics;
 use crate::ground::statics::Statics;
 use crate::ground::types::{
@@ -42,16 +41,17 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 /// - the goal is unsatisfiable (its disjunctive normal form is empty);
 /// - an atom or numeric expression uses an undeclared predicate or function, a wrong arity, an unbound variable
 ///   or an unknown object;
-/// - an action cost is not a whole number, or a cost function has no value at all.
+/// - an action cost has more than 6 decimal places or is too large, or a function of the
+///   `:metric` or of a cost has no value at all.
 ///
 /// Returns [`MiniplanError::Unsupported`] when the domain has a
 /// `:durative-action` or a PDDL+ `:process` or `:event`, there are
 /// `:constraints` or timed initial literals, a type is an `either` of several
 /// types, the goal is disjunctive, a formula has too many alternatives, an
-/// action cost is not a number or a single fluent (see [`ActionCost`]), a numeric
-/// fluent that a condition reads changes inside a `when`, a comparison in the
-/// condition of a `when` can be undefined, or the
-/// `:metric` is not `(minimize (total-cost))`.
+/// action lowers the `:metric` or changes it by an amount that depends on the
+/// state, a numeric fluent that a condition or the `:metric` reads changes inside
+/// a `when`, a comparison in the condition of a `when` can be undefined, or the
+/// `:metric` is a `maximize` or uses `is-violated`.
 pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError> {
     ground_until(domain, problem, &SetupLimits::default())
 }
@@ -68,17 +68,12 @@ pub(crate) fn ground_until(
     limits: &SetupLimits,
 ) -> Result<Task, MiniplanError> {
     reject_unsupported(domain, problem)?;
-    check_metric(problem)?;
 
     let types = extract_types(domain)?;
     let objects = extract_objects(domain, problem)?;
     let derived_rules = collect_derived(domain)?;
-    let derived_heads = derived_rules
-        .rules
-        .iter()
-        .map(|rule| (rule.head_name.clone(), rule.params.len()));
     let vocab = Vocabulary::new(
-        declared_predicates(domain).chain(derived_heads),
+        declared_predicates(domain).chain(derived_rules.heads()),
         &objects,
         &types,
         limits,
@@ -86,6 +81,7 @@ pub(crate) fn ground_until(
 
     let values = numeric_values(problem);
     let numerics = Numerics::new(domain, values.clone(), &goal_formula(problem));
+    let metric = PlanMetric::new(domain, problem, values, &vocab)?;
     let vocab = vocab.with_numerics(&numerics);
 
     let mut table = FactTable::default();
@@ -99,21 +95,22 @@ pub(crate) fn ground_until(
 
     let (goal_pos, goal_neg) = table.literal_states(&goal_literals(problem, &vocab)?);
     let mut operators = Vec::new();
+    let mut costs = Vec::new();
     for def in domain.structure().iter() {
         if let StructureDef::Action(action) = def {
             let context = ActionContext {
                 vocab: &vocab,
                 statics: &statics,
                 numerics: &numerics,
-                values: &values,
-                default_cost: default_cost(problem),
+                metric: &metric,
             };
-            ground_action(action, &context, &mut table, &mut operators)?;
+            costs.extend(ground_action(action, &context, &mut table, &mut operators)?);
         }
     }
 
     let axioms = ground_axioms(&derived_rules, &vocab, &statics, &mut table)?;
 
+    let metric = metric.set_costs(&mut operators, &costs)?;
     let (fluents, initial_values, comparisons) = numerics.into_parts(&table);
 
     let mut task = Task {
@@ -123,6 +120,7 @@ pub(crate) fn ground_until(
         axioms,
         fluents,
         comparisons,
+        metric,
         init,
         goal_pos,
         goal_neg,
@@ -204,8 +202,8 @@ pub(crate) fn declared_predicates(domain: &Domain) -> impl Iterator<Item = (Stri
 }
 
 /// Fails on the first construct that a classical task cannot express: a
-/// durative action, a PDDL+ process or event, `:constraints`, a timed
-/// initial literal or an action cost that changes along the plan.
+/// durative action, a PDDL+ process or event, `:constraints` or a timed
+/// initial literal.
 ///
 /// Skipping one would report a solvable problem as unsolvable, or return a plan
 /// that breaks the problem's own rules.
@@ -238,7 +236,7 @@ pub(crate) fn reject_unsupported(domain: &Domain, problem: &Problem) -> Result<(
         return Err(MiniplanError::Unsupported("timed initial literal".into()));
     }
 
-    reject_changing_costs(domain)
+    Ok(())
 }
 
 /// The initial facts: the problem's `:init` atoms followed by the facts the
@@ -459,14 +457,13 @@ struct ActionContext<'a> {
     statics: &'a Statics<'a>,
     /// Grounds numeric effects.
     numerics: &'a Numerics,
-    /// The numeric fluents of `:init`, for action costs.
-    values: &'a NumericValues,
-    /// The cost of actions that do not increase `total-cost`; see [`default_cost`].
-    default_cost: u32,
+    /// Decides what an action costs.
+    metric: &'a PlanMetric,
 }
 
 /// Grounds one action schema into operators, one per parameter binding and
-/// precondition disjunct, and appends them to `operators`.
+/// precondition disjunct, and appends them to `operators`. Returns their costs, which the
+/// operators do not have yet.
 ///
 /// Disjuncts that need a static fact the initial state lacks produce no
 /// operator, so their costs are never looked up. [`StaticGuards`] skips most of
@@ -475,30 +472,29 @@ struct ActionContext<'a> {
 /// # Errors
 ///
 /// Returns the errors of [`walk_goal_description`], [`extract_effects`],
-/// [`ActionCost`], [`typed_params`] and [`Vocabulary::check_limits`].
+/// [`PlanMetric::cost`], [`typed_params`] and [`Vocabulary::check_limits`].
 fn ground_action(
     action: &ActionDefinition,
     context: &ActionContext<'_>,
     table: &mut FactTable,
     operators: &mut Vec<Operator>,
-) -> Result<(), MiniplanError> {
+) -> Result<Vec<f64>, MiniplanError> {
     let ActionContext {
         vocab,
         statics,
         numerics,
-        values,
-        default_cost,
+        metric,
     } = context;
     let action_name = action.symbol().to_string();
     let params = typed_params(action.parameters())?;
     let precondition = combined_precondition(action);
-    let cost = ActionCost::of(action, *default_cost)?;
+    let mut costs = Vec::new();
 
     check_formula(&precondition, &params, vocab)?;
     let guards = StaticGuards::new(&precondition, &params, statics);
     let admits = |partial: &[Binding]| {
         vocab.check_limits()?;
-        Ok(guards.admit(partial))
+        Ok::<_, MiniplanError>(guards.admit(partial))
     };
     visit_bindings(&params, vocab.objects, vocab.types, admits, |bindings| {
         let mut dnf = walk_goal_description(&precondition, bindings, vocab)?;
@@ -507,7 +503,7 @@ fn ground_action(
             return Ok(());
         }
 
-        let Some(cost) = cost.ground(bindings, values, &action_name)? else {
+        let Some(cost) = metric.cost(action, bindings, vocab)? else {
             return Ok(());
         };
         let Some(numeric) = numerics.effects(action, bindings, vocab)? else {
@@ -526,12 +522,15 @@ fn ground_action(
                 del: del.clone(),
                 conditional: conditional.clone(),
                 numeric: numeric.clone(),
-                cost,
+                cost: 0,
             });
+            costs.push(cost);
         }
 
         Ok(())
-    })
+    })?;
+
+    Ok(costs)
 }
 
 /// Walks `precondition` under the first binding of `params`, only to find its errors.

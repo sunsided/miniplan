@@ -261,7 +261,7 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 | Derived predicates | Supported by the grounded planners, also recursive ones and with negation, but not through a cycle of negations |
 | Derived predicates that actions can change | Supported by `bfs`, `astar`, `gbfs`, `decoupled` and `portfolio`; rejected by the other planners and by `--proof`. `scp` ignores conditions on them, so prefer `hmax` or `lmcut` if the goal needs one |
 | Numeric fluents | Conditions, goals and all five assignment operators: supported by `bfs`, `astar`, `gbfs` and `portfolio`, rejected by the other planners and by `--proof`. Changes of a fluent that a condition reads are not supported inside `when`. Search may not end if values can grow without bound |
-| `:metric` | `(minimize (total-cost))` with whole costs |
+| `:metric` | `minimize` of any expression over numeric fluents and `(total-time)` that every action raises by a fixed amount, with up to 6 decimal places. The lifted planners need `(minimize (total-cost))` with whole costs |
 | Durative actions | Rejected, not yet supported |
 | Constraints, timed initial literals, `either` types | Rejected |
 
@@ -348,6 +348,9 @@ file.
 
 - Any planner works, since the proof is made from the task and the cost alone. If the plan is not
   optimal, there is no proof.
+- The claim counts only what the actions add to the metric, and with fractional costs in units of
+  0.1, 0.01 and so on, whichever makes all costs whole. A plan of cost 2.5 whose metric starts at
+  2 has the claim "at least 5".
 - For a problem without a plan, the proof treats every action as free and shows that a plan
   would still cost at least 1.
 - Making the proof takes up to about ten times as long as `astar` with `hmax`, and a hard problem
@@ -428,7 +431,7 @@ Taskfile.dist.yaml       Task definitions
 
 ## Roadmap
 
-- More PDDL coverage: durative actions and metrics over numeric fluents
+- More PDDL coverage: durative actions and metrics that depend on the state
 
 ## MSRV
 

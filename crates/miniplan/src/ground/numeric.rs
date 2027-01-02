@@ -18,6 +18,7 @@ use crate::ground::cost::{
     NumericValues, function_name, numeric_change, numeric_equality, primitive_effects,
 };
 use crate::ground::formula::{Atom, FactTable, Vocabulary, term_to_string};
+use crate::ground::metric::{TOTAL_TIME, declares_total_time};
 use crate::ground::types::Binding;
 use crate::numeric::{Comparison, Expression, NumericEffect, compare};
 use crate::task::{Fact, FactId};
@@ -75,6 +76,59 @@ impl Numerics {
         }
     }
 
+    /// The numeric side of `domain` for its metric `expression`: only effects on the functions
+    /// of `expression` matter. Every action changes [`TOTAL_TIME`], which starts at 0, unless
+    /// the domain declares a function of that name.
+    pub(super) fn for_metric(
+        domain: &Domain,
+        mut values: NumericValues,
+        expression: &FluentExpression,
+    ) -> Self {
+        if !declares_total_time(domain) {
+            values.insert((TOTAL_TIME.to_owned(), Vec::new()), 0.0);
+        }
+
+        let mut numerics = Self::new(domain, values, &GoalDescription::And(Vec::new()));
+        if !declares_total_time(domain) {
+            numerics.changing.insert(TOTAL_TIME.to_owned());
+        }
+
+        for name in [TOTAL_TIME, "total-cost"] {
+            numerics.arities.entry(name.to_owned()).or_insert(0);
+        }
+
+        numerics.read.clear();
+        read_by_expression(expression, &mut numerics.read);
+
+        numerics
+    }
+
+    /// Whether effects on `function` are grounded.
+    pub(super) fn reads(&self, function: &str) -> bool {
+        self.read.contains(function)
+    }
+
+    /// Whether `function` has an initial value for some arguments.
+    pub(super) fn has_values(&self, function: &str) -> bool {
+        self.values.keys().any(|(name, _)| name == function)
+    }
+
+    /// The index of the ground `fluent`, if grounding met it.
+    pub(super) fn index_of(&self, fluent: &Atom) -> Option<usize> {
+        self.found.borrow().fluents.get_index_of(fluent)
+    }
+
+    /// The initial values of the fluents met so far, NaN for those without one.
+    pub(super) fn initial_values(&self) -> Vec<f64> {
+        let found = self.found.borrow();
+        let values = found.fluents.iter().map(|fluent| {
+            // Adding 0 turns -0 into 0, so that equal states have equal bits.
+            self.values.get(fluent).copied().unwrap_or(f64::NAN) + 0.0
+        });
+
+        values.collect()
+    }
+
     /// Grounds `comparison` under `bindings`: its truth value if no action can change it,
     /// otherwise the atom that stands for it.
     ///
@@ -108,7 +162,7 @@ impl Numerics {
     ///
     /// Returns [`MiniplanError::Ground`] for a function that is not declared as numeric, a wrong number of
     /// arguments, an unbound variable or an unknown object.
-    fn expression(
+    pub(super) fn expression(
         &self,
         expression: &FluentExpression,
         bindings: &[Binding],
@@ -308,12 +362,8 @@ impl Numerics {
     /// The fluents with their initial values, and the comparisons that `table` has a fact
     /// for.
     pub(super) fn into_parts(self, table: &FactTable) -> (Vec<Fact>, Vec<f64>, Vec<Comparison>) {
+        let values = self.initial_values();
         let found = self.found.into_inner();
-        let values = found.fluents.iter().map(|fluent| {
-            // Adding 0 turns -0 into 0, so that equal states have equal bits.
-            self.values.get(fluent).copied().unwrap_or(f64::NAN) + 0.0
-        });
-        let values = values.collect();
 
         let comparisons = found.comparisons.into_iter();
         let comparisons = comparisons.filter_map(|(text, (operator, left, right))| {
@@ -490,7 +540,7 @@ fn read_by_condition(condition: &GoalDescription, read: &mut FxHashSet<String>) 
 }
 
 /// Adds the functions in `expression` to `read`.
-fn read_by_expression(expression: &FluentExpression, read: &mut FxHashSet<String>) {
+pub(super) fn read_by_expression(expression: &FluentExpression, read: &mut FxHashSet<String>) {
     match expression {
         FluentExpression::Number(_) => {}
         FluentExpression::Function(head) => {

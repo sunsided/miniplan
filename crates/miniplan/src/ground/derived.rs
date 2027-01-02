@@ -46,6 +46,14 @@ pub(crate) struct DerivedRuleSet {
     pub changing: FxHashSet<String>,
 }
 
+impl DerivedRuleSet {
+    /// The derived predicate of each rule with its arity.
+    pub(super) fn heads(&self) -> impl Iterator<Item = (String, usize)> + '_ {
+        let rules = self.rules.iter();
+        rules.map(|rule| (rule.head_name.clone(), rule.params.len()))
+    }
+}
+
 /// Collects and validates the domain's derived predicate rules.
 ///
 /// # Errors

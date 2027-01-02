@@ -17,7 +17,7 @@ use crate::error::MiniplanError;
 use crate::ground::{
     ActionCost, Atom, Vocabulary, check_metric, check_product, combined_precondition,
     declared_predicates, default_cost, extract_objects, extract_types, goal_literals, negated,
-    objects_of_type, reject_unsupported, term_to_string, type_to_string,
+    objects_of_type, reject_changing_costs, reject_unsupported, term_to_string, type_to_string,
 };
 use crate::lifted::state::LiftedState;
 use crate::lifted::task::{
@@ -79,6 +79,7 @@ pub(crate) fn lift_until(
 ) -> Result<LiftedTask, MiniplanError> {
     reject_unsupported(domain, problem)?;
     check_metric(problem)?;
+    reject_changing_costs(domain)?;
     reject_derived_predicates(domain)?;
 
     let types = extract_types(domain)?;
