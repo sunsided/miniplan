@@ -73,7 +73,8 @@ pub struct BoundProof {
 ///
 /// # Errors
 ///
-/// Returns [`MiniplanError::SearchLimit`] once the time or memory of `limits` is used up.
+/// Returns [`MiniplanError::SearchLimit`] once the time or memory of `limits` is used up, and
+/// [`MiniplanError::Unsupported`] if `task` has axioms.
 ///
 /// # Examples
 ///
@@ -100,6 +101,12 @@ pub fn prove_lower_bound(
     bound: u64,
     limits: &SearchLimits,
 ) -> Result<Option<BoundProof>, MiniplanError> {
+    if !task.axioms.is_empty() {
+        return Err(MiniplanError::Unsupported(
+            "derived predicates that actions change, in proofs".into(),
+        ));
+    }
+
     let limits = SetupLimits::new(limits, Instant::now());
     let Some(invariant) = Invariant::new(task, bound, &limits)? else {
         return Ok(None);

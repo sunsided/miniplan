@@ -13,8 +13,8 @@ use crate::task::{Operator, State, Task};
 /// [`Task::facts`]. A task built by hand can hold such an operator. It is then not
 /// applicable, as with [`State::applicable`], and does not cause a panic.
 pub(crate) struct SuccessorIndex<'t> {
-    /// All operators of the task, in task order.
-    operators: &'t [Operator],
+    /// The task whose operators are indexed.
+    pub(crate) task: &'t Task,
     /// Per fact index, the indices of the operators filed under that fact.
     by_fact: Vec<Vec<usize>>,
     /// Indices of the operators without a positive precondition. Every state tests them.
@@ -37,7 +37,7 @@ impl<'t> SuccessorIndex<'t> {
         }
 
         let mut index = Self {
-            operators: &task.operators,
+            task,
             by_fact: vec![Vec::new(); num_facts],
             unconditional: Vec::new(),
         };
@@ -63,11 +63,11 @@ impl<'t> SuccessorIndex<'t> {
             .iter()
             .chain(filed)
             .copied()
-            .filter(|&i| state.applicable(&self.operators[i]))
+            .filter(|&i| state.applicable(&self.task.operators[i]))
             .collect();
         applicable.sort_unstable();
 
-        let operators = self.operators;
+        let operators = &self.task.operators;
         applicable.into_iter().map(move |i| &operators[i])
     }
 }

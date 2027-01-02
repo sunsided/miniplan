@@ -36,6 +36,8 @@ mod bfs;
 mod bibfs_uc;
 mod bidij;
 mod decoupled;
+#[cfg(test)]
+mod derived_tests;
 mod gbfs;
 mod lifted;
 mod meet;

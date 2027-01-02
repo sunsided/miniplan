@@ -5,9 +5,10 @@ use rustc_hash::FxHashSet;
 use crate::ground::formula::{Atom, LiteralSet};
 use crate::task::Fact;
 
-/// The static facts of a task: those of predicates no action changes.
+/// The static facts of a task: those of predicates that neither an action nor a rule over
+/// changing predicates changes.
 pub(super) struct Statics<'a> {
-    /// Predicates some action adds or deletes.
+    /// Predicates some action adds or deletes, and those derived from them.
     pub(super) fluent: FxHashSet<String>,
     /// The initial facts, derived facts included.
     pub(super) init: &'a FxHashSet<Fact>,

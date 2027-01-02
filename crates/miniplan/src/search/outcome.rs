@@ -230,15 +230,22 @@ pub(super) fn plan_through(
     plan_from_ops(&ops, task)
 }
 
-/// Rejects tasks with conditional effects, which regression-based planners cannot handle.
+/// Rejects tasks with conditional effects or derived facts, which planners that work backwards
+/// from the goal cannot handle.
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::UnsupportedConditionalEffects`] if any operator of `task` has a
-/// conditional effect.
-pub(super) fn reject_conditional_effects(task: &Task) -> Result<(), MiniplanError> {
+/// conditional effect, and [`MiniplanError::Unsupported`] if `task` has axioms.
+pub(super) fn reject_irreversible(task: &Task) -> Result<(), MiniplanError> {
     if task.operators.iter().any(|op| !op.conditional.is_empty()) {
         return Err(MiniplanError::UnsupportedConditionalEffects);
+    }
+
+    if !task.axioms.is_empty() {
+        return Err(MiniplanError::Unsupported(
+            "derived predicates that actions change, in this planner".into(),
+        ));
     }
 
     Ok(())

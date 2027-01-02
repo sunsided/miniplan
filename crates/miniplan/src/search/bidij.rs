@@ -30,7 +30,7 @@ use crate::error::MiniplanError;
 use crate::plan::Plan;
 use crate::search::meet::MeetIndex;
 use crate::search::open_list::{OpenEntry, prefer_forward};
-use crate::search::outcome::{Budget, ParentMap, ROOT_OP, reject_conditional_effects};
+use crate::search::outcome::{Budget, ParentMap, ROOT_OP, reject_irreversible};
 use crate::search::regression::{Subgoal, can_regress, regress};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
@@ -82,7 +82,7 @@ impl Planner for BiDij {
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
         let budget = Budget::start(limits);
-        reject_conditional_effects(task)?;
+        reject_irreversible(task)?;
 
         if task.init.satisfies(&task.goal_pos, &task.goal_neg) {
             return Ok(budget.plan(Plan::new(), SearchStats::default()));

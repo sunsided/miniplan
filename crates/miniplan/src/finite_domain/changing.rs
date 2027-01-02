@@ -1,7 +1,7 @@
 //! Leaves out the variables of a SAS+ task that never change.
 
 use rustc_hash::FxHashSet;
-use sas_plus::{Effect, Fact, State as SasState, Task as SasTask};
+use sas_plus::{Axiom, Effect, Fact, State as SasState, Task as SasTask};
 
 use crate::finite_domain::{Encoding, contradictory};
 use crate::task::OpId;
@@ -16,7 +16,7 @@ pub(crate) struct Changing {
 }
 
 impl Changing {
-    /// Reduces `encoding` to the variables that some operator changes. Returns `None` if the
+    /// Reduces `encoding` to the variables that some operator or axiom changes. Returns `None` if the
     /// goal can never hold.
     pub(crate) fn new(encoding: Encoding) -> Option<Self> {
         let Encoding {
@@ -48,12 +48,20 @@ impl Changing {
             ids.push(id);
         }
 
+        let axioms = task.axioms.into_iter().filter_map(|axiom| {
+            Some(Axiom {
+                conditions: constants.reduce(axiom.conditions)?,
+                head: constants.renumber(axiom.head),
+            })
+        });
+        let axioms = axioms.collect();
+
         let task = SasTask {
             variables: constants.changing(task.variables),
             operators,
             initial: SasState(constants.changing(task.initial.0)),
             goal,
-            axioms: Vec::new(),
+            axioms,
         };
 
         Some(Self {
@@ -90,11 +98,14 @@ struct Constants {
 }
 
 impl Constants {
-    /// Finds the variables that no effect of `task` assigns.
+    /// Finds the variables that no effect and no axiom of `task` assigns.
     fn new(task: &SasTask) -> Self {
         let mut changes = vec![false; task.variables.len()];
         for effect in task.operators.iter().flat_map(|op| &op.eff) {
             changes[effect.fact.var] = true;
+        }
+        for axiom in &task.axioms {
+            changes[axiom.head.var] = true;
         }
 
         let mut count = 0;

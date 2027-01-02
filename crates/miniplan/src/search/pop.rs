@@ -29,7 +29,7 @@ use std::collections::BinaryHeap;
 use crate::error::MiniplanError;
 use crate::heuristic::{rpg_add_fact_costs, rpg_fact_costs};
 use crate::search::open_list::OpenEntry;
-use crate::search::outcome::{Budget, reject_conditional_effects};
+use crate::search::outcome::{Budget, reject_irreversible};
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats, Task};
 
 use partial_plan::{GOAL, INIT, Link, Literal, OpenCondition, PartialPlan, Threat};
@@ -129,7 +129,7 @@ impl Planner for Pop {
         task: &Task,
         limits: &SearchLimits,
     ) -> Result<SearchOutcome, MiniplanError> {
-        reject_conditional_effects(task)?;
+        reject_irreversible(task)?;
 
         let budget = Budget::start(limits);
         let search = Search {

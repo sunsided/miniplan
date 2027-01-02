@@ -458,7 +458,7 @@ pub(crate) fn check_product(left: usize, right: usize) -> Result<(), MiniplanErr
 /// The facts grounding has met so far, with dense ids in order of first use.
 ///
 /// Facts are interned on demand, so the universe holds only facts that the
-/// initial state, the goal or some operator mentions. Bitsets built while it
+/// initial state, the goal, some operator or some axiom mentions. Bitsets built while it
 /// grows are shorter than the final universe; grounding resizes them all at
 /// the end.
 #[derive(Debug, Default)]
@@ -479,17 +479,17 @@ impl FactTable {
         })
     }
 
+    /// Returns the id of the fact `(predicate, args)`, adding it first if it is new.
+    pub fn id(&mut self, (predicate, args): &Atom) -> FactId {
+        self.intern(Fact {
+            predicate: predicate.clone(),
+            args: args.clone(),
+        })
+    }
+
     /// Interns every atom of `atoms` and returns them as a bitset.
     pub fn state(&mut self, atoms: &[Atom]) -> State {
-        let ids: Vec<FactId> = atoms
-            .iter()
-            .map(|(predicate, args)| {
-                self.intern(Fact {
-                    predicate: predicate.clone(),
-                    args: args.clone(),
-                })
-            })
-            .collect();
+        let ids: Vec<FactId> = atoms.iter().map(|atom| self.id(atom)).collect();
         let mut state = State::new(self.facts.len());
         for id in ids {
             state.set(id, true);

@@ -19,14 +19,19 @@ pub(super) struct RpgResult {
     pub(super) achiever: Vec<Option<Achiever>>,
 }
 
-/// The effect that reaches a fact most cheaply.
+/// What reaches a fact most cheaply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Achiever {
-    /// Index into `task.operators`.
-    pub(super) op: usize,
-    /// Index into the operator's conditional effects. `None` if the operator
-    /// adds the fact unconditionally.
-    pub(super) conditional: Option<usize>,
+pub(super) enum Achiever {
+    /// An effect of an operator.
+    Operator {
+        /// Index into `task.operators`.
+        op: usize,
+        /// Index into the operator's conditional effects. `None` if the operator
+        /// adds the fact unconditionally.
+        conditional: Option<usize>,
+    },
+    /// An axiom, as index into `task.axioms`.
+    Axiom(usize),
 }
 
 /// How the relaxed exploration combines the costs of an operator's preconditions.
@@ -50,12 +55,13 @@ impl Aggregate {
 
 /// The delete relaxation of a task: its add effects, indexed by the facts they need.
 ///
-/// Deletes and negative conditions are left out. A relaxed state never loses a fact, so it
+/// Axioms count as effects that cost nothing. Deletes and negative conditions are left out. A relaxed state never loses a fact, so it
 /// cannot tell whether a fact could have been deleted again.
 pub(super) struct RelaxedTask<'t> {
     /// The task this relaxes.
     pub(super) task: &'t Task,
-    /// One entry per operator and one per conditional effect, in operator order.
+    /// One entry per operator and one per conditional effect, in operator order, then one per
+    /// axiom.
     effects: Vec<RelaxedEffect>,
     /// Per fact index, the indices of the effects that need the fact. An effect is listed
     /// twice if both the precondition and the effect condition name the fact, because
@@ -63,11 +69,11 @@ pub(super) struct RelaxedTask<'t> {
     needed_by: Vec<Vec<usize>>,
 }
 
-/// The adds of an operator, or of one of its conditional effects.
+/// The adds of an operator, of one of its conditional effects, or of an axiom.
 struct RelaxedEffect {
     /// Identifies the effect in the task.
     achiever: Achiever,
-    /// Cost of the operator.
+    /// Cost of the operator, 0 for an axiom.
     cost: f64,
     /// Number of facts the effect needs, repeated ones included.
     num_conditions: usize,
@@ -86,16 +92,26 @@ impl<'t> RelaxedTask<'t> {
 
         for (op_idx, op) in task.operators.iter().enumerate() {
             let cost = f64::from(op.cost);
-            let achiever = |conditional| Achiever {
+            let achiever = |conditional| Achiever::Operator {
                 op: op_idx,
                 conditional,
             };
-            relaxed.push_effect(achiever(None), cost, op.pre_pos.0.ones(), &op.add);
+            relaxed.push_effect(achiever(None), cost, op.pre_pos.0.ones(), op.add.0.ones());
 
             for (cond_idx, cond) in op.conditional.iter().enumerate() {
                 let conditions = op.pre_pos.0.ones().chain(cond.cond_pos.0.ones());
-                relaxed.push_effect(achiever(Some(cond_idx)), cost, conditions, &cond.add);
+                relaxed.push_effect(
+                    achiever(Some(cond_idx)),
+                    cost,
+                    conditions,
+                    cond.add.0.ones(),
+                );
             }
+        }
+
+        for (index, axiom) in task.axioms.iter().enumerate() {
+            let achiever = Achiever::Axiom(index);
+            relaxed.push_effect(achiever, 0.0, axiom.pos.0.ones(), [axiom.head.0]);
         }
 
         relaxed
@@ -110,7 +126,7 @@ impl<'t> RelaxedTask<'t> {
         achiever: Achiever,
         cost: f64,
         conditions: impl Iterator<Item = usize>,
-        add: &State,
+        adds: impl IntoIterator<Item = usize>,
     ) {
         let index = self.effects.len();
         let mut num_conditions = 0;
@@ -125,7 +141,7 @@ impl<'t> RelaxedTask<'t> {
             achiever,
             cost,
             num_conditions,
-            adds: add.0.ones().collect(),
+            adds: adds.into_iter().collect(),
         });
     }
 
@@ -309,6 +325,7 @@ mod tests {
             facts: facts.collect(),
             fact_index: FxHashMap::default(),
             operators,
+            axioms: vec![],
             init: State::new(FACTS),
             goal_pos: State::new(FACTS),
             goal_neg: State::new(FACTS),
@@ -330,9 +347,12 @@ mod tests {
 
     /// The cost at which `achiever` adds its facts under `costs`.
     fn achiever_cost(task: &Task, achiever: Achiever, costs: &[f64], aggregate: Aggregate) -> f64 {
-        let op = &task.operators[achiever.op];
+        let Achiever::Operator { op, conditional } = achiever else {
+            panic!("the task has no axioms");
+        };
+        let op = &task.operators[op];
         let mut cost = combined(&op.pre_pos, costs, aggregate);
-        if let Some(cond_idx) = achiever.conditional {
+        if let Some(cond_idx) = conditional {
             let condition = &op.conditional[cond_idx].cond_pos;
             cost = aggregate.combine(cost, combined(condition, costs, aggregate));
         }
@@ -354,7 +374,7 @@ mod tests {
                 let effects = std::iter::once((None, &operator.add))
                     .chain(conditional.map(|(i, effect)| (Some(i), &effect.add)));
                 for (conditional, add) in effects {
-                    let achiever = Achiever { op, conditional };
+                    let achiever = Achiever::Operator { op, conditional };
                     let cost = achiever_cost(task, achiever, &costs, aggregate);
                     for fact in add.0.ones() {
                         costs[fact] = costs[fact].min(cost);

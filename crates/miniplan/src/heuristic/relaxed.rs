@@ -14,7 +14,7 @@ mod exploration;
 
 use fixedbitset::FixedBitSet;
 
-use crate::heuristic::relaxed::exploration::{Aggregate, RelaxedTask, RpgResult};
+use crate::heuristic::relaxed::exploration::{Achiever, Aggregate, RelaxedTask, RpgResult};
 use crate::search::{HValue, Heuristic, PreparedHeuristic};
 use crate::task::{FactId, Operator, State, Task};
 
@@ -175,7 +175,8 @@ pub(crate) fn rpg_max_fact_costs(task: &Task) -> impl Fn(&State) -> Vec<f64> + '
 /// achievers of `rpg`.
 ///
 /// Each achiever operator is counted once, however many facts it supports. A
-/// fact that a conditional effect adds also needs that effect's condition.
+/// fact that a conditional effect adds also needs that effect's condition, and a derived fact
+/// those of its axiom.
 /// Unreachable goal facts are skipped; [`estimate_ff`] rules them out first.
 fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
     let mut marked_ops = std::collections::HashSet::new();
@@ -200,13 +201,20 @@ fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
             continue;
         };
 
-        let op = &task.operators[achiever.op];
-        if marked_ops.insert(achiever.op) {
+        let (op_idx, conditional) = match achiever {
+            Achiever::Operator { op, conditional } => (op, conditional),
+            Achiever::Axiom(index) => {
+                goals_to_achieve.extend(task.axioms[index].pos.0.ones().map(FactId));
+                continue;
+            }
+        };
+        let op = &task.operators[op_idx];
+        if marked_ops.insert(op_idx) {
             total_cost += f64::from(op.cost);
             goals_to_achieve.extend(op.pre_pos.0.ones().map(FactId));
         }
 
-        if let Some(cond_idx) = achiever.conditional {
+        if let Some(cond_idx) = conditional {
             let condition = &op.conditional[cond_idx].cond_pos;
             goals_to_achieve.extend(condition.0.ones().map(FactId));
         }
@@ -328,6 +336,7 @@ mod tests {
             facts,
             fact_index,
             operators,
+            axioms: vec![],
             init,
             goal_pos,
             goal_neg,

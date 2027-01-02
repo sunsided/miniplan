@@ -7,6 +7,7 @@ use pddl::{AtomicFormula, InitElement, Literal, PreconditionGoalDescription, Ter
 use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
+use crate::ground::axiom::ground_axioms;
 use crate::ground::cost::{
     ActionCost, NumericValues, check_metric, default_cost, numeric_values, reject_changing_costs,
 };
@@ -28,15 +29,15 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 /// This is the main entry point for grounding. It extracts types and objects,
 /// grounds all operators, and constructs the initial state and goal
 /// specification. The fact universe holds exactly the facts that the initial
-/// state, the goal or some operator mentions.
+/// state, the goal, some operator or some axiom mentions.
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when
 ///
-/// - a derived predicate is unsupported: it appears in an action effect,
-///   references itself, references another derived predicate, references a
-///   fluent predicate, or uses a numeric comparison in its body;
+/// - a derived predicate appears in an action effect, depends on its own
+///   negation, or uses a numeric comparison in its body;
+/// - `:init` sets a derived predicate that depends on what actions change;
 /// - the goal is unsatisfiable (its disjunctive normal form is empty);
 /// - the goal or an action precondition or `when` condition uses a
 ///   numeric comparison;
@@ -86,7 +87,7 @@ pub(crate) fn ground_until(
     let (init_atoms, init_facts) = initial_facts(problem, &vocab, &derived_rules)?;
     let init = table.state(&init_atoms);
     let statics = Statics {
-        fluent: derived::extract_fluent_names(domain),
+        fluent: derived_rules.changing.clone(),
         init: &init_facts,
     };
     let vocab = vocab.with_statics(&statics);
@@ -106,28 +107,37 @@ pub(crate) fn ground_until(
         }
     }
 
+    let axioms = ground_axioms(&derived_rules, &vocab, &statics, &mut table)?;
+
     let mut task = Task {
         facts: table.facts,
         fact_index: table.index,
         operators,
+        axioms,
         init,
         goal_pos,
         goal_neg,
         objects,
         types,
-        metadata: TaskMeta {
-            domain_name: domain.name().to_string(),
-            problem_name: problem.name().to_string(),
-            requirements: domain
-                .requirements()
-                .iter()
-                .map(std::string::ToString::to_string)
-                .collect(),
-        },
+        metadata: metadata(domain, problem),
     };
     resize_states(&mut task, limits)?;
+    let mut init = task.init.clone();
+    task.derive(&mut init);
+    task.init = init;
 
     Ok(task)
+}
+
+/// The names and requirements of `domain` and `problem`.
+fn metadata(domain: &Domain, problem: &Problem) -> TaskMeta {
+    let requirements = domain.requirements();
+
+    TaskMeta {
+        domain_name: domain.name().to_string(),
+        problem_name: problem.name().to_string(),
+        requirements: requirements.iter().map(ToString::to_string).collect(),
+    }
 }
 
 /// Grows every bitset of `task` to the final number of facts, so states
@@ -144,6 +154,11 @@ fn resize_states(task: &mut Task, limits: &SetupLimits) -> Result<(), MiniplanEr
     grow(&mut task.init);
     grow(&mut task.goal_pos);
     grow(&mut task.goal_neg);
+    for axiom in &mut task.axioms {
+        limits.check()?;
+        grow(&mut axiom.pos);
+        grow(&mut axiom.neg);
+    }
     for op in &mut task.operators {
         limits.check()?;
         for state in [&mut op.pre_pos, &mut op.pre_neg, &mut op.add, &mut op.del] {
@@ -212,17 +227,28 @@ pub(crate) fn reject_unsupported(domain: &Domain, problem: &Problem) -> Result<(
 }
 
 /// The initial facts: the problem's `:init` atoms followed by the facts the
-/// derived predicates derive from them, as a list in that order and as a set.
+/// static derived predicates derive from them, as a list in that order and as a set.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`init_atoms`] and [`derived::derive`].
+/// Returns the errors of [`init_atoms`] and [`derived::derive`], and
+/// [`MiniplanError::Ground`] if `:init` sets a derived predicate that is not static.
 fn initial_facts(
     problem: &Problem,
     vocab: &Vocabulary<'_>,
     derived_rules: &derived::DerivedRuleSet,
 ) -> Result<(Vec<Atom>, FxHashSet<Fact>), MiniplanError> {
     let mut atoms = init_atoms(problem, vocab)?;
+    let is_derived = |name: &String| {
+        let mut changing = derived_rules.rules.iter().filter(|rule| !rule.is_static);
+        changing.any(|rule| rule.head_name == *name)
+    };
+    if let Some((name, _)) = atoms.iter().find(|(name, _)| is_derived(name)) {
+        return Err(MiniplanError::Ground(format!(
+            "`:init` sets the derived predicate `{name}`"
+        )));
+    }
+
     let mut facts: FxHashSet<Fact> = atoms
         .iter()
         .map(|(predicate, args)| Fact {
@@ -320,7 +346,7 @@ pub(crate) fn precondition_to_goal(pgd: &PreconditionGoalDescription) -> Option<
 /// They reject a partial parameter binding as soon as it breaks one of them, so the
 /// grounder does not visit the bindings that start with it. Only atoms of the top-level
 /// conjunction count. [`Statics::admits`] checks the rest on complete bindings.
-struct StaticGuards<'a> {
+pub(super) struct StaticGuards<'a> {
     /// Entry `i` holds the atoms whose last parameter to be bound is parameter `i`.
     by_parameter: Vec<Vec<&'a PredicateAtomicFormula<Term>>>,
     /// The static facts.
@@ -330,7 +356,7 @@ struct StaticGuards<'a> {
 impl<'a> StaticGuards<'a> {
     /// Collects the guards that `precondition` puts on `params`, given as `(variable, type
     /// name)` pairs.
-    fn new(
+    pub(super) fn new(
         precondition: &'a GoalDescription,
         params: &[(String, String)],
         statics: &'a Statics<'a>,
@@ -357,7 +383,7 @@ impl<'a> StaticGuards<'a> {
     ///
     /// This does not check the atoms that earlier parameters complete. The caller must
     /// have asked about each shorter prefix of `partial` first, as [`visit_bindings`] does.
-    fn admit(&self, partial: &[Binding]) -> bool {
+    pub(super) fn admit(&self, partial: &[Binding]) -> bool {
         partial.len().checked_sub(1).is_none_or(|last| {
             self.by_parameter[last]
                 .iter()
@@ -494,7 +520,7 @@ fn ground_action(
 /// # Errors
 ///
 /// Returns the errors of [`walk_goal_description`].
-fn check_formula(
+pub(super) fn check_formula(
     precondition: &GoalDescription,
     params: &[(String, String)],
     vocab: &Vocabulary<'_>,
@@ -577,7 +603,7 @@ mod tests {
         let rules = collect_derived(domain).expect("no derived predicates");
         let (_, init) = initial_facts(problem, &vocab, &rules).expect("initial facts are valid");
         let statics = Statics {
-            fluent: derived::extract_fluent_names(domain),
+            fluent: rules.changing,
             init: &init,
         };
         let vocab = vocab.with_statics(&statics);

@@ -8,7 +8,7 @@ mod changing;
 mod mutex;
 
 use rustc_hash::FxHashSet;
-use sas_plus::{Effect, Fact, Operator, State as SasState, Task as SasTask, Variable};
+use sas_plus::{Axiom, Effect, Fact, Operator, State as SasState, Task as SasTask, Variable};
 
 use crate::task::{self, OpId, State, Task};
 
@@ -38,15 +38,18 @@ impl Encoding {
     }
 
     /// Encodes `task` with one variable per mutex group, and a two-valued variable for each
-    /// fact that is in no group or that some condition needs to be false.
+    /// fact that is in no group, that some condition needs to be false or that is derived.
     ///
     /// Only states reachable from the initial state have an encoding: in other states two
     /// facts of a group may hold.
     pub(crate) fn with_mutex_groups(task: &Task) -> Self {
-        let negated = negated_facts(task);
+        let mut alone = negated_facts(task);
+        for axiom in &task.axioms {
+            alone.set(axiom.head, true);
+        }
         let mut candidates = mutex::groups(task);
         let mut free: FxHashSet<usize> = (0..task.facts.len()).collect();
-        for fact in negated.0.ones() {
+        for fact in alone.0.ones() {
             free.remove(&fact);
         }
 
@@ -58,7 +61,7 @@ impl Encoding {
             groups.push(largest);
         }
 
-        groups.extend(negated.0.ones().map(|fact| vec![fact]));
+        groups.extend(alone.0.ones().map(|fact| vec![fact]));
         let mut single: Vec<usize> = free.into_iter().collect();
         single.sort_unstable();
         groups.extend(single.into_iter().map(|fact| vec![fact]));
@@ -68,7 +71,7 @@ impl Encoding {
 
     /// Encodes `task` with one variable per group. `groups` partitions the facts, and at most
     /// one fact of a group holds in any reachable state. A fact some condition needs to be
-    /// false is alone in its group.
+    /// false, or that is derived, is alone in its group.
     fn new(task: &Task, groups: Vec<Vec<usize>>) -> Self {
         let mut encoding = Self {
             fact_values: vec![Fact::new(0, NONE); task.facts.len()],
@@ -93,6 +96,9 @@ impl Encoding {
         }
 
         encoding.task.initial = encoding.state(&task.init);
+        for axiom in &task.axioms {
+            encoding.push_axiom(axiom);
+        }
         encoding.task.goal = encoding.conditions(&task.goal_pos, &task.goal_neg);
         (encoding.operator_ids, encoding.task.operators) = task
             .operators
@@ -101,6 +107,24 @@ impl Encoding {
             .unzip();
 
         encoding
+    }
+
+    /// Encodes one axiom, unless its conditions can never hold. In SAS+, the initial value of
+    /// a derived variable is the one it has when no axiom fires.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the task has 2^32 layers.
+    fn push_axiom(&mut self, axiom: &task::Axiom) {
+        let head = self.fact_values[axiom.head.0];
+        let layer = u32::try_from(axiom.layer).expect("fewer layers than facts");
+        self.task.variables[head.var].axiom_layer = Some(layer);
+        self.task.initial.0[head.var] = NONE;
+
+        let conditions = self.conditions(&axiom.pos, &axiom.neg);
+        if !contradictory(&conditions) {
+            self.task.axioms.push(Axiom { conditions, head });
+        }
     }
 
     /// The complete assignment for `state`.
@@ -195,7 +219,7 @@ impl Encoding {
     }
 }
 
-/// The facts that a precondition, an effect condition or the goal needs to be false.
+/// The facts that a precondition, an effect condition, an axiom or the goal needs to be false.
 pub(crate) fn negated_facts(task: &Task) -> State {
     let mut negated = task.goal_neg.clone();
     for op in &task.operators {
@@ -203,6 +227,10 @@ pub(crate) fn negated_facts(task: &Task) -> State {
         for cond in &op.conditional {
             negated.0.union_with(&cond.cond_neg.0);
         }
+    }
+
+    for axiom in &task.axioms {
+        negated.0.union_with(&axiom.neg.0);
     }
 
     negated
@@ -228,19 +256,17 @@ fn contradictory(conditions: &[Fact]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::ground::ground;
     use crate::pddl_io::load_combined_str;
+    use crate::random_task::random_task_with_axioms;
 
     /// Checks for `encoding` that along every path of `depth` steps the same operators apply
     /// and lead to the same states, and that goal states agree. Returns the states reached.
-    ///
-    /// `task` has no operator that can never be applied, so that the indices agree.
     fn check_simulation(task: &Task, encoding: &Encoding, depth: usize) -> usize {
         let encoded = &encoding.task;
-        encoded.validate().expect("encoding is well-formed");
-        assert_eq!(encoded.operators.len(), task.operators.len());
-
         let mut layer = vec![task.init.clone()];
         for _ in 0..depth {
             let mut next = Vec::new();
@@ -249,10 +275,12 @@ mod tests {
                 let is_goal = state.satisfies(&task.goal_pos, &task.goal_neg);
                 assert_eq!(is_goal, encoded.is_goal(&sas));
 
-                for (i, op) in task.operators.iter().enumerate() {
-                    assert_eq!(state.applicable(op), encoded.is_applicable(i, &sas));
-                    if state.applicable(op) {
-                        let successor = state.apply(op);
+                for op in &task.operators {
+                    let index = encoding.operator_ids.iter().position(|&id| id == op.id);
+                    let applies = index.is_some_and(|i| encoded.is_applicable(i, &sas));
+                    assert_eq!(state.applicable(op), applies);
+                    if let Some(i) = index.filter(|_| applies) {
+                        let successor = task.successor(state, op);
                         assert_eq!(encoding.state(&successor), encoded.apply(i, &sas));
                         next.push(successor);
                     }
@@ -262,6 +290,18 @@ mod tests {
         }
 
         layer.len()
+    }
+
+    proptest! {
+        /// Both encodings simulate tasks with derived facts. The SAS+ library evaluates the
+        /// axioms on its own, so this also checks [`Task::derive`].
+        #[test]
+        fn encodings_simulate_derived_facts(task in random_task_with_axioms()) {
+            for encoding in [Encoding::two_valued(&task), Encoding::with_mutex_groups(&task)] {
+                prop_assert_eq!(encoding.state(&task.init), encoding.task.initial_state());
+                check_simulation(&task, &encoding, 3);
+            }
+        }
     }
 
     /// Both encodings simulate a task with conditional effects, facts that are deleted and
@@ -292,6 +332,7 @@ mod tests {
 
         let two_valued = Encoding::two_valued(&task);
         assert_eq!(two_valued.task.variables.len(), task.facts.len());
+        two_valued.task.validate().expect("well-formed");
         assert_ne!(check_simulation(&task, &two_valued, 4), 0);
 
         let grouped = Encoding::with_mutex_groups(&task);
@@ -303,6 +344,7 @@ mod tests {
             Some(&4),
             "`at` has one variable: {sizes:?}"
         );
+        grouped.task.validate().expect("well-formed");
         assert_ne!(check_simulation(&task, &grouped, 4), 0);
     }
 }
