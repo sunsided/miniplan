@@ -300,6 +300,70 @@ fn metrics_weigh_fluents_and_steps() {
     assert_eq!(cost("minimize (+ (f) (* 0.5 (total-time)))"), Ok(3.0));
 }
 
+/// The cost of `(go)` for a metric that sums `(f)` and `total-cost`, which `(go)` raises by
+/// `by`. Another action changes `(g)`.
+fn summed_cost(by: &str) -> Result<f64, String> {
+    let actions = format!(
+        "(:action go :parameters () :effect (and (done) (increase (f) 1) (increase (total-cost) {by})))
+         (:action other :parameters () :effect (increase (g) 1))"
+    );
+    let source = small(
+        &actions,
+        "(= (f) 0) (= (g) 1) (= (h a) 4) (= (total-cost) 0)",
+        "(done)) (:metric minimize (+ (f) (total-cost))",
+    );
+    let source = source.replace("(:functions", "(:functions (total-cost)");
+    let (domain, problem) = load_combined_str(&source).expect("parses");
+    ground(&domain, &problem).map_err(|error| error.to_string())?;
+
+    Ok(solve(&source, &mut Astar::new(Box::new(HMax)))
+        .expect("solvable")
+        .cost)
+}
+
+/// Every function of a metric counts, and an effect on one may not read a fluent that only
+/// another action changes.
+#[test]
+fn metrics_follow_every_function_they_read() {
+    assert_eq!(summed_cost("2"), Ok(3.0));
+    assert_eq!(summed_cost("(h a)"), Ok(5.0));
+    let error = summed_cost("(g)").expect_err("is rejected");
+    assert!(
+        error.contains("`g`, which action `other` changes"),
+        "{error}"
+    );
+}
+
+/// A domain that declares `total-time` means its own function, not the number of steps.
+#[test]
+fn a_declared_total_time_is_an_ordinary_function() {
+    let source = small(
+        "(:action go :parameters () :effect (and (done) (increase (total-time) 5)))",
+        "(= (total-time) 2)",
+        "(done)) (:metric minimize (total-time)",
+    );
+    let source = source.replace("(:functions", "(:functions (total-time)");
+    let plan = solve(&source, &mut Astar::new(Box::new(HMax))).expect("solvable");
+    assert_eq!(plan.cost, 7.0);
+}
+
+/// The bound of a proof counts units of operator cost, without the initial metric.
+#[test]
+fn proofs_bound_fractional_costs() {
+    let source = small(
+        "(:action go :parameters () :effect (and (done) (increase (f) 0.5)))",
+        "(= (f) 2)",
+        "(done)) (:metric minimize (f)",
+    );
+    let (domain, problem) = load_combined_str(&source).expect("parses");
+    let task = ground(&domain, &problem).expect("grounds");
+    let proof = |bound| prove_lower_bound(&task, bound, &SearchLimits::default());
+
+    assert_eq!(task.metric.plan_cost(5), 2.5);
+    assert!(proof(5).expect("supported").is_some());
+    assert!(proof(6).expect("supported").is_none());
+}
+
 /// A metric whose change per action is not fixed, or that an action lowers, is rejected.
 #[test]
 fn metrics_without_fixed_costs_are_rejected() {

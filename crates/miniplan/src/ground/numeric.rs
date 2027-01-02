@@ -18,7 +18,7 @@ use crate::ground::cost::{
     NumericValues, function_name, numeric_change, numeric_equality, primitive_effects,
 };
 use crate::ground::formula::{Atom, FactTable, Vocabulary, term_to_string};
-use crate::ground::metric::TOTAL_TIME;
+use crate::ground::metric::{TOTAL_TIME, declares_total_time};
 use crate::ground::types::Binding;
 use crate::numeric::{Comparison, Expression, NumericEffect, compare};
 use crate::task::{Fact, FactId};
@@ -77,15 +77,22 @@ impl Numerics {
     }
 
     /// The numeric side of `domain` for its metric `expression`: only effects on the functions
-    /// of `expression` matter. Every action changes [`TOTAL_TIME`], which starts at 0.
+    /// of `expression` matter. Every action changes [`TOTAL_TIME`], which starts at 0, unless
+    /// the domain declares a function of that name.
     pub(super) fn for_metric(
         domain: &Domain,
         mut values: NumericValues,
         expression: &FluentExpression,
     ) -> Self {
-        values.insert((TOTAL_TIME.to_owned(), Vec::new()), 0.0);
+        if !declares_total_time(domain) {
+            values.insert((TOTAL_TIME.to_owned(), Vec::new()), 0.0);
+        }
+
         let mut numerics = Self::new(domain, values, &GoalDescription::And(Vec::new()));
-        numerics.changing.insert(TOTAL_TIME.to_owned());
+        if !declares_total_time(domain) {
+            numerics.changing.insert(TOTAL_TIME.to_owned());
+        }
+
         for name in [TOTAL_TIME, "total-cost"] {
             numerics.arities.entry(name.to_owned()).or_insert(0);
         }

@@ -15,7 +15,8 @@ use crate::ground::types::Binding;
 use crate::numeric::{Change, Comparison, Expression, NumericEffect, TOLERANCE};
 use crate::task::{FactId, Metric, Operator};
 
-/// The name of the number of steps in a metric.
+/// The name of the plan's duration in a metric. Actions without a duration take one step each,
+/// so it is the number of steps, as in the plan validator.
 pub(super) const TOTAL_TIME: &str = "total-time";
 
 /// The most decimal places a cost can have, as a power of 10.
@@ -29,7 +30,7 @@ pub(super) struct PlanMetric {
     difference: Comparison,
     /// The metric in the initial state.
     initial: f64,
-    /// The index of `(total-time)`, if the metric uses it.
+    /// The index of `(total-time)`, if the metric uses it as the number of steps.
     total_time: Option<usize>,
     /// Whether the problem has no `:metric`. Then an action costs what it adds to
     /// `total-cost`, or 1 if it does not mention it.
@@ -69,7 +70,9 @@ impl PlanMetric {
 
         let total_time: Atom = (TOTAL_TIME.to_owned(), Vec::new());
         Ok(Self {
-            total_time: numerics.index_of(&total_time),
+            total_time: numerics
+                .index_of(&total_time)
+                .filter(|_| !declares_total_time(domain)),
             numerics,
             difference: Comparison {
                 fact: FactId::default(),
@@ -185,8 +188,9 @@ fn whole_costs(costs: &[f64]) -> Result<(u32, Vec<u32>), MiniplanError> {
             Err(_) if units < MAX_UNITS => units *= 10,
             Err(cost) => {
                 return Err(MiniplanError::Ground(format!(
-                    "an action costs {cost}; costs can have up to 6 decimal places, and all \
-                     costs together at most 9 digits"
+                    "an action costs {cost}; costs can have up to 6 decimal places and, without \
+                     the decimal point, be at most {}",
+                    u32::MAX
                 )));
             }
         }
@@ -212,6 +216,16 @@ fn whole(cost: f64, units: u32) -> Result<u32, f64> {
         reason = "`rounded` was checked to be a whole number within `u32`"
     )]
     Ok(rounded as u32)
+}
+
+/// Whether `domain` declares a function called [`TOTAL_TIME`]. The metric then reads that
+/// function instead of the number of steps.
+pub(super) fn declares_total_time(domain: &Domain) -> bool {
+    let mut functions = domain.functions().values().iter();
+    functions.any(|function| {
+        let name = function.value_ref().symbol().to_string();
+        name.eq_ignore_ascii_case(TOTAL_TIME)
+    })
 }
 
 /// The function `name` applied to `args`.
