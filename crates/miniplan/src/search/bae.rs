@@ -34,10 +34,9 @@ use std::mem;
 
 use crate::error::MiniplanError;
 use crate::heuristic::{HFF, rpg_backward_fact_costs, rpg_fact_costs};
-use crate::plan::Plan;
 use crate::search::meet::MeetIndex;
 use crate::search::open_list::{Frontier, frontier_bound, prefer_forward};
-use crate::search::outcome::{Budget, reject_irreversible};
+use crate::search::outcome::{Budget, plan_from_ops, reject_irreversible};
 use crate::search::regression::{Subgoal, can_regress, max_fact_cost, regress};
 use crate::search::successors::SuccessorIndex;
 use crate::search::{
@@ -116,7 +115,7 @@ impl Planner for Bae {
         reject_irreversible(task)?;
 
         if task.init.satisfies(&task.goal_pos, &task.goal_neg) {
-            return Ok(budget.plan(Plan::new(), SearchStats::default()));
+            return Ok(budget.plan(plan_from_ops(&[], task), SearchStats::default()));
         }
 
         Ok(Search::new(task, self.h_forward.as_ref(), budget).run())

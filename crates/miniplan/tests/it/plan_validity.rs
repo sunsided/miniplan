@@ -378,13 +378,18 @@ fn cost_planners() -> Vec<(Box<dyn Planner>, bool)> {
 }
 
 proptest! {
-    /// On propositional tasks with negative preconditions and action costs, every planner
+    /// On propositional tasks with negative preconditions and weighted action costs, every planner
     /// agrees with the oracle on solvability and returns executable plans, and the optimal
     /// planners return plans of the oracle's cost.
     #[test]
-    fn cost_plans_are_valid_and_optimal_where_promised(case in prop_case()) {
-        let (domain, problem) =
-            load_combined_str(&case.to_pddl()).expect("generated PDDL parses");
+    fn cost_plans_are_valid_and_optimal_where_promised(
+        case in prop_case(),
+        weight in prop::sample::select(vec!["1", "0.5", "0.25"]),
+    ) {
+        let pddl = case.to_pddl();
+        let pddl = pddl.strip_suffix(')').expect("the problem ends");
+        let pddl = format!("{pddl} (:metric minimize (+ 3 (* {weight} (total-cost)))))");
+        let (domain, problem) = load_combined_str(&pddl).expect("generated PDDL parses");
         let task = ground(&domain, &problem).expect("generated problem grounds");
         let oracle = cheapest_cost(&task);
 
@@ -395,8 +400,7 @@ proptest! {
             if let (Some(plan), Some(cheapest)) = (plan, oracle) {
                 let verdict = validate(&domain, &problem, &plan);
                 prop_assert_eq!(verdict, Ok(()), "{} plan invalid", planner.name());
-                #[expect(clippy::cast_precision_loss, reason = "generated costs are tiny")]
-                let cheapest = cheapest as f64;
+                let cheapest = task.metric.plan_cost(cheapest);
                 if optimal {
                     prop_assert!(
                         (plan.cost - cheapest).abs() < 1e-9,
