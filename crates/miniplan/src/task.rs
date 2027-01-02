@@ -167,6 +167,12 @@ impl State {
 
     /// Check if an operator's preconditions are satisfied in this state, and its numeric
     /// effects defined.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `op` has numeric effects and the state has fewer values than the task has
+    /// fluents. States reached from [`Task::init`] have all of them, those from [`State::new`]
+    /// none.
     #[must_use]
     pub fn applicable(&self, op: &Operator) -> bool {
         for bit in op.pre_pos.0.ones() {
@@ -190,6 +196,11 @@ impl State {
     /// fact the operator both adds and deletes ends up true. Conditional effects fire when
     /// their condition holds in `self`, the state before the operator, and take part in the
     /// same two phases.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `op` changes a numeric fluent for which the state has no entry, as for
+    /// [`State::applicable`], or a fact that is not below [`State::len`].
     #[must_use]
     pub fn apply(&self, op: &Operator) -> Self {
         let fired: Vec<&CondEffect> = op

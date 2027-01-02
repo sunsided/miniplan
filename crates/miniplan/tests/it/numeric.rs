@@ -287,3 +287,82 @@ fn other_planners_and_proofs_reject_comparisons() {
         assert!(matches!(proof, Err(MiniplanError::Unsupported(_))));
     }
 }
+
+/// A goal that only becomes defined, although the assigned fluent cancels out, is no dead
+/// end for the heuristics.
+#[test]
+fn assigning_a_fluent_that_cancels_out_defines_a_comparison() {
+    let set = "(:action set :parameters () :effect (assign (f) 1))";
+    for goal in [
+        "(>= (- (f) (f)) 0)",
+        "(>= (* (- (f) (f)) (g)) 0)",
+        "(>= (* 0 (f)) 0)",
+    ] {
+        let source = small(set, "(= (g) 1)", goal);
+        let heuristics: [Box<dyn Heuristic>; 4] = [
+            Box::new(HZero),
+            Box::new(HMax),
+            Box::new(HLmCut),
+            Box::new(HScp),
+        ];
+        for heuristic in heuristics {
+            let name = heuristic.name().to_owned();
+            let plan = solve(&source, &mut Astar::new(heuristic));
+            assert_eq!(plan.map(|plan| plan.steps.len()), Some(1), "{name}: {goal}");
+        }
+    }
+}
+
+/// An operator that moves a comparison the wrong way does not reach it: nothing raises `(f)`
+/// again once `finish` needs it to be low.
+#[test]
+fn wrong_way_changes_do_not_reach_a_comparison() {
+    let actions = "(:action wait :parameters () :precondition (and (>= (f) 1) (not (done)))
+                     :effect (decrease (f) 1))
+                   (:action finish :parameters () :precondition (<= (f) 2) :effect (done))";
+    let source = small(actions, "(= (f) 5)", "(and (done) (> (f) 2))");
+    assert!(solve(&source, &mut Astar::new(Box::new(HZero))).is_none());
+    assert!(solve(&source, &mut Astar::new(Box::new(HMax))).is_none());
+}
+
+/// If values grow without bound, blind search stops at its limit, while h^max sees that the
+/// goal is out of reach.
+#[test]
+fn unbounded_values_end_at_the_limit() {
+    let count = "(:action go :parameters () :effect (increase (f) 1))";
+    let (domain, problem) =
+        load_combined_str(&small(count, "(= (f) 0)", "(< (f) 0)")).expect("parses");
+    let task = ground(&domain, &problem).expect("grounds");
+    let limits = SearchLimits {
+        node_budget: Some(100),
+        ..SearchLimits::default()
+    };
+
+    let blind = Astar::new(Box::new(HZero)).solve(&task, &limits);
+    assert!(
+        matches!(blind, Ok(SearchOutcome::LimitReached(_))),
+        "{blind:?}"
+    );
+    let informed = Astar::new(Box::new(HMax)).solve(&task, &limits);
+    assert!(
+        matches!(informed, Ok(SearchOutcome::Unsolvable(_))),
+        "{informed:?}"
+    );
+}
+
+/// An equality of functions that are not numeric is rejected, not read as a comparison.
+#[test]
+fn equality_of_object_functions_is_rejected() {
+    let source = "(define (domain d) (:requirements :adl :object-fluents) (:types spot)
+           (:predicates (done)) (:functions (at ?x - object) - spot)
+           (:action go :parameters (?x ?y) :precondition (= (at ?x) (at ?y)) :effect (done)))
+         (define (problem q) (:domain d) (:objects a b) (:init) (:goal (done)))";
+    let (domain, problem) = load_combined_str(source).expect("parses");
+    let error = ground(&domain, &problem)
+        .expect_err("is rejected")
+        .to_string();
+    assert!(
+        error.contains("undeclared numeric function `at`"),
+        "{error}"
+    );
+}

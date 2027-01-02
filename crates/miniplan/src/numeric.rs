@@ -34,6 +34,10 @@ pub enum Expression {
 
 impl Expression {
     /// The value under `values`, one per fluent. Not finite if it is undefined.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `values` is too short for a fluent of the expression.
     #[must_use]
     pub fn evaluate(&self, values: &[f64]) -> f64 {
         match self {
@@ -64,8 +68,6 @@ impl Expression {
 
     /// This expression as a linear function, or `None` if it is none or is undefined.
     pub(crate) fn linear(&self) -> Option<Linear> {
-        let scale = |by: f64, linear: Linear| linear.combine(&Linear::default(), by, 0.0);
-
         Some(match self {
             Self::Number(number) => Linear {
                 constant: number.is_finite().then_some(*number)?,
@@ -79,21 +81,23 @@ impl Expression {
             Self::Subtract(a, b) => a.linear()?.combine(&b.linear()?, 1.0, -1.0),
             Self::Multiply(a, b) => {
                 let (a, b) = (a.linear()?, b.linear()?);
-                if a.factors.is_empty() {
-                    scale(a.constant, b)
-                } else if b.factors.is_empty() {
-                    scale(b.constant, a)
+                if a.is_constant() {
+                    let by = a.constant;
+                    b.combine(&a, by, 0.0)
+                } else if b.is_constant() {
+                    let by = b.constant;
+                    a.combine(&b, by, 0.0)
                 } else {
                     return None;
                 }
             }
             Self::Divide(a, b) => {
                 let divisor = b.linear()?;
-                if !divisor.factors.is_empty() || divisor.constant == 0.0 {
+                if !divisor.is_constant() || divisor.constant == 0.0 {
                     return None;
                 }
 
-                scale(1.0 / divisor.constant, a.linear()?)
+                a.linear()?.combine(&divisor, 1.0 / divisor.constant, 0.0)
             }
         })
     }
@@ -104,11 +108,17 @@ impl Expression {
 pub(crate) struct Linear {
     /// The value if all fluents are 0.
     constant: f64,
-    /// The factor of each fluent that occurs, by fluent index. Never 0.
+    /// The factor of each fluent that occurs, by fluent index. It is 0 for one that cancels
+    /// out, since the function is still undefined while that fluent has no value.
     factors: BTreeMap<usize, f64>,
 }
 
 impl Linear {
+    /// Whether the value is the same wherever it is defined.
+    fn is_constant(&self) -> bool {
+        self.factors.values().all(|factor| *factor == 0.0)
+    }
+
     /// `a * self + b * other`.
     fn combine(mut self, other: &Self, a: f64, b: f64) -> Self {
         self.constant = a * self.constant + b * other.constant;
@@ -120,7 +130,6 @@ impl Linear {
             *self.factors.entry(fluent).or_default() += b * factor;
         }
 
-        self.factors.retain(|_, factor| *factor != 0.0);
         self
     }
 }
@@ -153,6 +162,10 @@ pub struct Comparison {
 
 impl Comparison {
     /// Whether the comparison holds under `values`, one per fluent.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `values` is too short for a fluent of the comparison.
     #[must_use]
     pub fn holds(&self, values: &[f64]) -> bool {
         let (left, right) = (self.left.evaluate(values), self.right.evaluate(values));
@@ -185,7 +198,7 @@ impl Comparison {
 
             let unchanged = Expression::Fluent(effect.fluent).linear()?;
             let added = effect.value.linear()?.combine(&unchanged, 1.0, -1.0);
-            if !added.factors.is_empty() {
+            if !added.is_constant() {
                 return None;
             }
 
