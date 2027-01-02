@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.6.0...miniplan-cli-v0.7.0) - 2027-01-02
+
+### Added
+
+- Support numeric conditions and effects
+- Support derived predicates that actions change
+- Add a parallel portfolio of optimal planners
+- Add a decoupled search planner
+- Add a symbolic search planner
+- Add saturated cost partitioning over mutex groups
+- Add the LM-cut heuristic and let A* reopen states
+- Support `imply`, negated formulas and partly defined costs
+- Add plan validation and a competition benchmark runner
+
+### Changed
+
+- Hold the symbolic planner to its time limit
+- Prove optimal costs and unsolvability for VeriPB
+- Name grounding in the README entry for --max-memory
+- Apply the memory limit to grounding and lifting
+
+### Fixed
+
+- Correct the docs on lifted support for negated formulas
+
 ## [0.6.0](https://github.com/sunsided/miniplan/compare/miniplan-cli-v0.5.1...miniplan-cli-v0.6.0) - 2026-12-30
 
 ### Changed

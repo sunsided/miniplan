@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/sunsided/miniplan/compare/v0.6.0...v0.7.0) - 2027-01-02
+
+### Added
+
+- Support numeric conditions and effects
+- Support derived predicates that actions change
+- Add a parallel portfolio of optimal planners
+- Add a decoupled search planner
+- Add a symbolic search planner
+- Add saturated cost partitioning over mutex groups
+- Add the LM-cut heuristic and let A* reopen states
+- Support `imply`, negated formulas and partly defined costs
+- Add plan validation and a competition benchmark runner
+
+### Changed
+
+- Keep fluents that cancel out in linear comparisons
+- Test that proofs and symbolic search reject axioms
+- Document what the portfolio's node budget counts
+- Hold the symbolic planner to its time limit
+- Let PlannerKind grow without breaking callers
+- Test how constants leave a SAS+ task
+- Reject impossible degrees when writing definitions
+- Write proof formulas without reification shorthands
+- Prove optimal costs and unsolvability for VeriPB
+- Name grounding in the README entry for --max-memory
+- Apply the memory limit to grounding and lifting
+- Describe A* node costs and list LM-cut as admissible
+
+### Fixed
+
+- Correct the docs on lifted support for negated formulas
+
 ## [0.6.0](https://github.com/sunsided/miniplan/compare/v0.5.1...v0.6.0) - 2026-12-30
 
 ### Changed
