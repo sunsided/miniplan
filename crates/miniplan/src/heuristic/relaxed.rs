@@ -13,6 +13,7 @@
 mod exploration;
 
 use fixedbitset::FixedBitSet;
+use rustc_hash::FxHashMap;
 
 use crate::heuristic::relaxed::exploration::{Achiever, Aggregate, RelaxedTask, RpgResult};
 use crate::search::{HValue, Heuristic, PreparedHeuristic};
@@ -174,12 +175,13 @@ pub(crate) fn rpg_max_fact_costs(task: &Task) -> impl Fn(&State) -> Vec<f64> + '
 /// Cost of a relaxed plan for the positive goal, extracted backwards from the
 /// achievers of `rpg`.
 ///
-/// Each achiever operator is counted once, however many facts it supports. A
+/// Each achiever operator is counted once, however many facts it supports, unless a
+/// comparison needs it more often. A
 /// fact that a conditional effect adds also needs that effect's condition, and a derived fact
 /// those of its axiom.
 /// Unreachable goal facts are skipped; [`estimate_ff`] rules them out first.
 fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
-    let mut marked_ops = std::collections::HashSet::new();
+    let mut applications = FxHashMap::<usize, f64>::default();
     let mut total_cost = 0.0;
 
     let mut goals_to_achieve: Vec<FactId> = task
@@ -209,9 +211,15 @@ fn extract_relaxed_plan_cost(task: &Task, rpg: &RpgResult) -> f64 {
             }
         };
         let op = &task.operators[op_idx];
-        if marked_ops.insert(op_idx) {
-            total_cost += f64::from(op.cost);
+        let times = rpg.repetitions[fact.0];
+        let counted = applications.entry(op_idx).or_insert(0.0);
+        if *counted == 0.0 {
             goals_to_achieve.extend(op.pre_pos.0.ones().map(FactId));
+        }
+
+        if times > *counted {
+            total_cost += (times - *counted) * f64::from(op.cost);
+            *counted = times;
         }
 
         if let Some(cond_idx) = conditional {
@@ -298,7 +306,6 @@ fn min_regression_cost(op: &Operator, back_cost: &[f64], forbiddable: &FixedBitS
 mod tests {
     use super::*;
     use crate::task::{CondEffect, Fact, FactId, OpId, Operator, Task, TaskMeta, TypeHierarchy};
-    use rustc_hash::FxHashMap;
 
     /// Builds a task over `num_facts` nullary facts `f0..fN` with the given
     /// initial state, goal bits and operators.
@@ -337,6 +344,8 @@ mod tests {
             fact_index,
             operators,
             axioms: vec![],
+            fluents: vec![],
+            comparisons: vec![],
             init,
             goal_pos,
             goal_neg,
@@ -375,6 +384,7 @@ mod tests {
             add: s(add, 10),
             del: s(del, 10),
             conditional: vec![],
+            numeric: vec![],
             cost,
         }
     }

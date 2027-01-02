@@ -26,6 +26,7 @@
 //! - [`lifted`] — the lifted task, its translation from PDDL and lifted successor
 //!   generation, for the lifted planners.
 //! - [`task`] — grounded task representation (facts, operators, states).
+//! - [`numeric`] — numeric expressions, comparisons and effects of a grounded task.
 //! - [`plan`] — plan representation and formatting.
 //! - [`proof`] — proofs of lower bounds and unsolvability for the `VeriPB` checker.
 //! - [`pddl_io`] — convenience wrappers around `pddl::Parser` for loading PDDL
@@ -82,6 +83,7 @@ pub mod ground;
 pub mod heuristic;
 pub mod lifted;
 mod limits;
+pub mod numeric;
 pub mod pddl_io;
 pub mod plan;
 pub mod proof;

@@ -28,14 +28,15 @@ struct EffectAtoms {
 /// Plain effects go to the add and delete sets. A `forall` grounds its body
 /// once per binding of its variables. Each disjunct of a `when` condition
 /// becomes one [`CondEffect`]; a condition that cannot hold yields none.
-/// Numeric and object fluent effects are ignored here; action costs are read
-/// by [`ActionCost`](crate::ground::cost::ActionCost).
+/// Numeric and object fluent effects are ignored here; see
+/// [`Numerics::effects`](crate::ground::numeric::Numerics::effects) and
+/// [`ActionCost`](crate::ground::cost::ActionCost).
 ///
 /// # Errors
 ///
 /// Returns [`MiniplanError::Ground`] when a `when` condition is rejected by
-/// [`walk_goal_description`] (a numeric comparison)
-/// or an effect atom by [`Vocabulary::check`].
+/// [`walk_goal_description`] or an effect atom by [`Vocabulary::check`], and
+/// [`MiniplanError::Unsupported`] when such a condition can be undefined.
 pub(super) fn extract_effects(
     effects: Option<&Effects>,
     bindings: &[Binding],
@@ -105,6 +106,10 @@ fn collect_effect(
 
             // Disjuncts may overlap; firing the same adds and deletes twice changes nothing.
             for conjunction in condition {
+                if let Some(numerics) = vocab.numerics {
+                    numerics.reject_undefined(&conjunction.pos)?;
+                }
+
                 atoms
                     .conditional
                     .push((conjunction, add.clone(), del.clone()));
@@ -118,8 +123,7 @@ fn collect_effect(
 /// Pushes the atom of a grounded primitive effect to `add` (positive atom) or
 /// `del` (negated atom).
 ///
-/// Equality atoms are dropped. Numeric fluent effects are handled by the cost
-/// extraction, and object fluents are not supported, so both are no-ops here.
+/// Equality atoms are dropped. Numeric fluent effects are grounded separately, and object fluents are not supported, so both are no-ops here.
 ///
 /// # Errors
 ///

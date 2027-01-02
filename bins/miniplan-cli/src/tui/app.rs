@@ -966,17 +966,18 @@ mod tests {
         assert!(flash.starts_with("Invalid planner: "), "{flash}");
     }
 
-    /// Regression: a problem that cannot be grounded showed no error at all.
+    /// Regression: a problem that the planner rejects showed no error at all.
     #[test]
     fn unsupported_problem_shows_its_error() {
         let mut app = App::new(bundle(&["zombies-survivors.pddl"]));
+        app.planners[app.selected_planner].name = "symbolic".to_owned();
 
         app.start_solving();
         wait_for_solve(&mut app);
 
         assert_eq!(app.solving_state, SolvingState::Failed);
         let frame = draw(&mut app, 120, 40);
-        assert!(frame.contains("numeric comparison"), "{frame}");
+        assert!(frame.contains("numeric conditions"), "{frame}");
     }
 
     /// A failed search ends in [`SolvingState::Failed`] and keeps the message.

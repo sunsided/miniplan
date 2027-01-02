@@ -260,7 +260,8 @@ See [docs.rs](https://docs.rs/miniplan) for the full API.
 | Quantified preconditions | Supported by the grounded planners |
 | Derived predicates | Supported by the grounded planners, also recursive ones and with negation, but not through a cycle of negations |
 | Derived predicates that actions can change | Supported by `bfs`, `astar`, `gbfs`, `decoupled` and `portfolio`; rejected by the other planners and by `--proof`. `scp` ignores conditions on them, so prefer `hmax` or `lmcut` if the goal needs one |
-| Numeric fluents | Not yet |
+| Numeric fluents | Conditions, goals and all five assignment operators: supported by `bfs`, `astar`, `gbfs` and `portfolio`, rejected by the other planners and by `--proof`. Changes of a fluent that a condition reads are not supported inside `when`. Search may not end if values can grow without bound |
+| `:metric` | `(minimize (total-cost))` with whole costs |
 | Durative actions | Rejected, not yet supported |
 | Constraints, timed initial literals, `either` types | Rejected |
 
@@ -283,7 +284,7 @@ Eighteen PDDL files are bundled in `examples/pddl/`:
 | `eight-puzzle.pddl` | Eight puzzle (problems `eight-puzzle-easy`, `eight-puzzle-scrambled`) | `astar` |
 | `n-puzzle-small.pddl` | Eight puzzle, two moves from solved | `bfs` |
 | `have-cake.pddl` | Have cake and eat it: unsolvable on purpose | any (exit code 1) |
-| `zombies-survivors.pddl` | Numeric fluents: rejected, not supported yet | — |
+| `zombies-survivors.pddl` | River crossing with numeric fluents | `astar` |
 | `warehouse-small.pddl`, `warehouse.pddl`, `warehouse-large.pddl` | Warehouse robots and crates, 4×4 to 10×10 floor | `lifted-bfws` (see [Lifted planning](#lifted-planning)) |
 | `logistics-large.pddl` | Logistics, 5 cities of 8 locations | `lifted-bfws` |
 
@@ -427,7 +428,7 @@ Taskfile.dist.yaml       Task definitions
 
 ## Roadmap
 
-- More PDDL coverage: numeric fluents and durative actions
+- More PDDL coverage: durative actions and metrics over numeric fluents
 
 ## MSRV
 

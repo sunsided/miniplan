@@ -17,6 +17,7 @@ use crate::ground::effect::extract_effects;
 use crate::ground::formula::{
     Atom, FactTable, LiteralSet, Vocabulary, ground_atom, walk_goal_description,
 };
+use crate::ground::numeric::Numerics;
 use crate::ground::statics::Statics;
 use crate::ground::types::{
     Binding, extract_objects, extract_types, objects_of_type, typed_params, visit_bindings,
@@ -35,13 +36,11 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 ///
 /// Returns [`MiniplanError::Ground`] when
 ///
-/// - a derived predicate appears in an action effect, depends on its own
-///   negation, or uses a numeric comparison in its body;
+/// - a derived predicate appears in an action effect or depends on its own
+///   negation;
 /// - `:init` sets a derived predicate that depends on what actions change;
 /// - the goal is unsatisfiable (its disjunctive normal form is empty);
-/// - the goal or an action precondition or `when` condition uses a
-///   numeric comparison;
-/// - an atom uses an undeclared predicate, a wrong arity, an unbound variable
+/// - an atom or numeric expression uses an undeclared predicate or function, a wrong arity, an unbound variable
 ///   or an unknown object;
 /// - an action cost is not a whole number, or a cost function has no value at all.
 ///
@@ -49,7 +48,9 @@ use crate::task::{Fact, OpId, Operator, State, Task, TaskMeta};
 /// `:durative-action` or a PDDL+ `:process` or `:event`, there are
 /// `:constraints` or timed initial literals, a type is an `either` of several
 /// types, the goal is disjunctive, a formula has too many alternatives, an
-/// action cost is not a number or a single fluent (see [`ActionCost`]), or the
+/// action cost is not a number or a single fluent (see [`ActionCost`]), a numeric
+/// fluent that a condition reads changes inside a `when`, a comparison in the
+/// condition of a `when` can be undefined, or the
 /// `:metric` is not `(minimize (total-cost))`.
 pub fn ground(domain: &Domain, problem: &Problem) -> Result<Task, MiniplanError> {
     ground_until(domain, problem, &SetupLimits::default())
@@ -83,6 +84,10 @@ pub(crate) fn ground_until(
         limits,
     );
 
+    let values = numeric_values(problem);
+    let numerics = Numerics::new(domain, values.clone(), &goal_formula(problem));
+    let vocab = vocab.with_numerics(&numerics);
+
     let mut table = FactTable::default();
     let (init_atoms, init_facts) = initial_facts(problem, &vocab, &derived_rules)?;
     let init = table.state(&init_atoms);
@@ -93,13 +98,13 @@ pub(crate) fn ground_until(
     let vocab = vocab.with_statics(&statics);
 
     let (goal_pos, goal_neg) = table.literal_states(&goal_literals(problem, &vocab)?);
-    let values = numeric_values(problem);
     let mut operators = Vec::new();
     for def in domain.structure().iter() {
         if let StructureDef::Action(action) = def {
             let context = ActionContext {
                 vocab: &vocab,
                 statics: &statics,
+                numerics: &numerics,
                 values: &values,
                 default_cost: default_cost(problem),
             };
@@ -109,11 +114,15 @@ pub(crate) fn ground_until(
 
     let axioms = ground_axioms(&derived_rules, &vocab, &statics, &mut table)?;
 
+    let (fluents, initial_values, comparisons) = numerics.into_parts(&table);
+
     let mut task = Task {
         facts: table.facts,
         fact_index: table.index,
         operators,
         axioms,
+        fluents,
+        comparisons,
         init,
         goal_pos,
         goal_neg,
@@ -122,11 +131,18 @@ pub(crate) fn ground_until(
         metadata: metadata(domain, problem),
     };
     resize_states(&mut task, limits)?;
-    let mut init = task.init.clone();
-    task.derive(&mut init);
-    task.init = init;
+    complete_init(&mut task, initial_values);
 
     Ok(task)
+}
+
+/// Sets the numeric `values` of the initial state of `task`, and the facts that depend on
+/// them or are derived.
+fn complete_init(task: &mut Task, values: Vec<f64>) {
+    let mut init = task.init.clone();
+    init.1 = values;
+    task.derive(&mut init);
+    task.init = init;
 }
 
 /// The names and requirements of `domain` and `problem`.
@@ -194,8 +210,7 @@ pub(crate) fn declared_predicates(domain: &Domain) -> impl Iterator<Item = (Stri
 /// Skipping one would report a solvable problem as unsolvable, or return a plan
 /// that breaks the problem's own rules.
 ///
-/// The other unsupported constructs, such as numeric conditions and object
-/// fluents, are rejected where the grounder or the lifter reads them.
+/// The other unsupported constructs, such as object fluents, are rejected where the grounder or the lifter reads them.
 ///
 /// # Errors
 ///
@@ -266,8 +281,8 @@ fn initial_facts(
 
 /// The problem's positive `:init` atoms, checked against `vocab`.
 ///
-/// Numeric and object fluent initialisations are skipped here; action costs
-/// read numeric ones through [`numeric_values`].
+/// Numeric and object fluent initialisations are skipped here; [`numeric_values`]
+/// reads the numeric ones.
 ///
 /// # Errors
 ///
@@ -291,6 +306,13 @@ fn init_atoms(problem: &Problem, vocab: &Vocabulary<'_>) -> Result<Vec<Atom>, Mi
     Ok(atoms)
 }
 
+/// The goal as one formula. Preferences are ignored.
+fn goal_formula(problem: &Problem) -> GoalDescription {
+    let goals = problem.goals().iter();
+
+    GoalDescription::And(goals.filter_map(precondition_to_goal).collect())
+}
+
 /// The goal as one conjunction of literals. Preferences are ignored.
 ///
 /// # Errors
@@ -302,13 +324,7 @@ pub(crate) fn goal_literals(
     problem: &Problem,
     vocab: &Vocabulary<'_>,
 ) -> Result<LiteralSet, MiniplanError> {
-    let goal_gds: Vec<GoalDescription> = problem
-        .goals()
-        .iter()
-        .filter_map(precondition_to_goal)
-        .collect();
-
-    let mut dnf = walk_goal_description(&GoalDescription::And(goal_gds), &[], vocab)?;
+    let mut dnf = walk_goal_description(&goal_formula(problem), &[], vocab)?;
     match dnf.len() {
         0 => Err(MiniplanError::Ground(
             "goal is unsatisfiable (False)".into(),
@@ -441,6 +457,8 @@ struct ActionContext<'a> {
     vocab: &'a Vocabulary<'a>,
     /// The static facts, for pruning operators that can never apply.
     statics: &'a Statics<'a>,
+    /// Grounds numeric effects.
+    numerics: &'a Numerics,
     /// The numeric fluents of `:init`, for action costs.
     values: &'a NumericValues,
     /// The cost of actions that do not increase `total-cost`; see [`default_cost`].
@@ -467,6 +485,7 @@ fn ground_action(
     let ActionContext {
         vocab,
         statics,
+        numerics,
         values,
         default_cost,
     } = context;
@@ -491,6 +510,9 @@ fn ground_action(
         let Some(cost) = cost.ground(bindings, values, &action_name)? else {
             return Ok(());
         };
+        let Some(numeric) = numerics.effects(action, bindings, vocab)? else {
+            return Ok(());
+        };
         let (add, del, conditional) =
             extract_effects(action.effect().as_ref(), bindings, vocab, table)?;
         for literals in &dnf {
@@ -503,6 +525,7 @@ fn ground_action(
                 add: add.clone(),
                 del: del.clone(),
                 conditional: conditional.clone(),
+                numeric: numeric.clone(),
                 cost,
             });
         }

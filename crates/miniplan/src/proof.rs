@@ -47,6 +47,7 @@ mod writer;
 use std::time::Instant;
 
 use crate::error::MiniplanError;
+use crate::finite_domain::reject_numeric;
 use crate::limits::SetupLimits;
 use crate::search::SearchLimits;
 use crate::task::Task;
@@ -74,7 +75,7 @@ pub struct BoundProof {
 /// # Errors
 ///
 /// Returns [`MiniplanError::SearchLimit`] once the time or memory of `limits` is used up, and
-/// [`MiniplanError::Unsupported`] if `task` has axioms.
+/// [`MiniplanError::Unsupported`] if `task` has axioms or comparisons.
 ///
 /// # Examples
 ///
@@ -101,6 +102,7 @@ pub fn prove_lower_bound(
     bound: u64,
     limits: &SearchLimits,
 ) -> Result<Option<BoundProof>, MiniplanError> {
+    reject_numeric(task)?;
     if !task.axioms.is_empty() {
         return Err(MiniplanError::Unsupported(
             "derived predicates that actions change, in proofs".into(),

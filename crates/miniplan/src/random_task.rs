@@ -49,6 +49,7 @@ fn operator() -> impl Strategy<Value = Operator> {
                 add,
                 del,
                 conditional,
+                numeric: vec![],
                 cost,
             },
         )
@@ -73,6 +74,8 @@ pub(crate) fn random_task() -> impl Strategy<Value = Task> {
                 fact_index: FxHashMap::default(),
                 operators,
                 axioms: vec![],
+                fluents: vec![],
+                comparisons: vec![],
                 init,
                 goal_pos,
                 goal_neg,

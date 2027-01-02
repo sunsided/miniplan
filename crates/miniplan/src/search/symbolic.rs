@@ -8,6 +8,7 @@ use sas_plus::Task as SasTask;
 use symbolic_search::{Config, Error, Solution, SymbaConfig, SymbolicTask};
 
 use crate::error::MiniplanError;
+use crate::finite_domain::reject_numeric;
 use crate::finite_domain::{Changing, Encoding};
 use crate::search::outcome::{Budget, Cancel, plan_from_ops};
 use crate::search::{Planner, SearchLimits, SearchOutcome, SearchStats};
@@ -84,6 +85,7 @@ impl Symbolic {
         let start = Instant::now();
         let budget = Budget::start_until(limits, cancel);
         let stats = SearchStats::default();
+        reject_numeric(task)?;
         let Some(changing) = Changing::new(Encoding::with_mutex_groups(task)) else {
             return Ok(budget.unsolvable(stats));
         };
