@@ -228,8 +228,13 @@ pub(crate) struct PropCase {
 }
 
 impl PropCase {
-    /// Renders the domain and problem as one PDDL source string.
+    /// Renders the domain and problem, without a metric, as one PDDL source string.
     pub(crate) fn to_pddl(&self) -> String {
+        self.to_pddl_with("")
+    }
+
+    /// Renders the domain and problem as one PDDL source string, with `metric` after the goal.
+    fn to_pddl_with(&self, metric: &str) -> String {
         let atoms = |facts: &[usize]| {
             facts.iter().fold(String::new(), |mut out, f| {
                 write!(out, " (f{f})").expect("writing to a String cannot fail");
@@ -261,7 +266,7 @@ impl PropCase {
         }
         write!(
             pddl,
-            ")\n(define (problem prop-1) (:domain prop)\n  (:init{})\n  (:goal (and{})))",
+            ")\n(define (problem prop-1) (:domain prop)\n  (:init{})\n  (:goal (and{})) {metric})",
             atoms(&self.init),
             atoms(&self.goal)
         )
@@ -386,9 +391,8 @@ proptest! {
         case in prop_case(),
         weight in prop::sample::select(vec!["1", "0.5", "0.25"]),
     ) {
-        let pddl = case.to_pddl();
-        let pddl = pddl.strip_suffix(')').expect("the problem ends");
-        let pddl = format!("{pddl} (:metric minimize (+ 3 (* {weight} (total-cost)))))");
+        let metric = format!("(:metric minimize (+ 3 (* {weight} (total-cost))))");
+        let pddl = case.to_pddl_with(&metric);
         let (domain, problem) = load_combined_str(&pddl).expect("generated PDDL parses");
         let task = ground(&domain, &problem).expect("generated problem grounds");
         let oracle = cheapest_cost(&task);

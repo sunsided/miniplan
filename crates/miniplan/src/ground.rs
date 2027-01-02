@@ -50,6 +50,6 @@ pub(crate) use action::{
     combined_precondition, declared_predicates, goal_literals, ground_until, operator_name,
     reject_unsupported,
 };
-pub(crate) use cost::{ActionCost, check_metric, default_cost};
+pub(crate) use cost::{ActionCost, check_metric, default_cost, reject_changing_costs};
 pub(crate) use formula::{Atom, Vocabulary, check_product, negated, term_to_string};
 pub(crate) use types::{extract_objects, extract_types, objects_of_type, type_to_string};

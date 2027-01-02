@@ -328,10 +328,28 @@ fn metrics_follow_every_function_they_read() {
     assert_eq!(summed_cost("2"), Ok(3.0));
     assert_eq!(summed_cost("(h a)"), Ok(5.0));
     let error = summed_cost("(g)").expect_err("is rejected");
-    assert!(
-        error.contains("`g`, which action `other` changes"),
-        "{error}"
-    );
+    assert!(error.contains("depends on the state"), "{error}");
+}
+
+/// `total-cost` may change in any way if the metric does not read it.
+#[test]
+fn an_unread_total_cost_is_free_to_change() {
+    for effect in [
+        "(assign (total-cost) 3)",
+        "(decrease (total-cost) 3)",
+        "(increase (total-cost) (g))",
+        "(when (p) (increase (total-cost) 1))",
+    ] {
+        let actions = format!(
+            "(:action go :parameters () :effect (and (done) (increase (f) 1) {effect}))
+             (:action other :parameters () :effect (and (p) (increase (g) 1)))"
+        );
+        let init = "(= (f) 0) (= (g) 0) (= (total-cost) 0)";
+        let source = small(&actions, init, "(done)) (:metric minimize (f)");
+        let source = source.replace("(:functions", "(:functions (total-cost)");
+        let plan = solve(&source, &mut Astar::new(Box::new(HMax))).expect("solvable");
+        assert_eq!(plan.cost, 1.0, "{effect}");
+    }
 }
 
 /// A domain that declares `total-time` means its own function, not the number of steps.

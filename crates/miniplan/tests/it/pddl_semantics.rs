@@ -318,7 +318,7 @@ const CASES: &[Case] = &[
                    :effect (and (done) (increase (total-cost) (fuel)))))
                (define (problem p) (:domain d) (:init (= (fuel) 1) (= (total-cost) 0))
                  (:goal (done)) (:metric minimize (total-cost)))",
-        grounded: Expected::Error("action cost from `fuel`, which action `burn` changes"),
+        grounded: Expected::Error("action `go`, which changes the plan cost by an amount that depends"),
         lifted: Expected::Error("action cost from `fuel`, which action `burn` changes"),
     },
     Case {
@@ -329,7 +329,7 @@ const CASES: &[Case] = &[
                    :effect (and (done) (when (not (done)) (assign (total-cost) 7)))))
                (define (problem p) (:domain d) (:init (= (total-cost) 0)) (:goal (done))
                  (:metric minimize (total-cost)))",
-        grounded: Expected::Error("change of `total-cost` other than `increase`"),
+        grounded: Expected::Error("`when`"),
         lifted: Expected::Error("change of `total-cost` other than `increase`"),
     },
     Case {

@@ -8,7 +8,7 @@ use rustc_hash::FxHashSet;
 
 use crate::error::MiniplanError;
 use crate::ground::axiom::ground_axioms;
-use crate::ground::cost::{numeric_values, reject_changing_costs};
+use crate::ground::cost::numeric_values;
 use crate::ground::derived;
 use crate::ground::derived::collect as collect_derived;
 use crate::ground::effect::extract_effects;
@@ -202,8 +202,8 @@ pub(crate) fn declared_predicates(domain: &Domain) -> impl Iterator<Item = (Stri
 }
 
 /// Fails on the first construct that a classical task cannot express: a
-/// durative action, a PDDL+ process or event, `:constraints`, a timed
-/// initial literal or an action cost that changes along the plan.
+/// durative action, a PDDL+ process or event, `:constraints` or a timed
+/// initial literal.
 ///
 /// Skipping one would report a solvable problem as unsolvable, or return a plan
 /// that breaks the problem's own rules.
@@ -236,7 +236,7 @@ pub(crate) fn reject_unsupported(domain: &Domain, problem: &Problem) -> Result<(
         return Err(MiniplanError::Unsupported("timed initial literal".into()));
     }
 
-    reject_changing_costs(domain)
+    Ok(())
 }
 
 /// The initial facts: the problem's `:init` atoms followed by the facts the
