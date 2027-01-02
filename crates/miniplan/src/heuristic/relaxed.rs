@@ -346,6 +346,7 @@ mod tests {
             axioms: vec![],
             fluents: vec![],
             comparisons: vec![],
+            metric: crate::task::Metric::default(),
             init,
             goal_pos,
             goal_neg,

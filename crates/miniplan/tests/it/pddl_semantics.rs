@@ -210,7 +210,7 @@ const CASES: &[Case] = &[
                    :effect (and (done) (increase (cost) 5))))
                (define (problem p) (:domain d) (:init (= (cost) 0)) (:goal (done))
                  (:metric minimize (cost)))",
-        grounded: Expected::Error("metric other than (minimize (total-cost))"),
+        grounded: Expected::Plan(&["fin"]),
         lifted: Expected::Error("metric other than (minimize (total-cost))"),
     },
     Case {

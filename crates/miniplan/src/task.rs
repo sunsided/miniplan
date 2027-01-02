@@ -312,7 +312,7 @@ pub struct Operator {
     pub conditional: Vec<CondEffect>,
     /// Changes of numeric fluents, at most one per fluent.
     pub numeric: Vec<NumericEffect>,
-    /// The cost of executing this operator.
+    /// The cost of executing this operator, in the units of [`Task::metric`].
     pub cost: u32,
 }
 
@@ -331,6 +331,37 @@ pub struct Axiom {
     /// The layer of `head`. Layers are evaluated in ascending order, so a fact is settled
     /// before an axiom asks whether it is false.
     pub layer: usize,
+}
+
+/// How the whole [`Operator::cost`]s of a plan add up to the value of the problem's `:metric`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metric {
+    /// The metric of the empty plan.
+    pub initial: f64,
+    /// How many units of operator cost make up 1 in the metric. A power of 10, above 1 if an
+    /// operator has a fractional cost. Never 0.
+    pub units: u32,
+}
+
+impl Default for Metric {
+    fn default() -> Self {
+        Self {
+            initial: 0.0,
+            units: 1,
+        }
+    }
+}
+
+impl Metric {
+    /// The cost of a plan whose operators cost `total` together.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a plan cost above 2^53 units cannot be shown exactly"
+    )]
+    pub fn plan_cost(&self, total: u64) -> f64 {
+        self.initial + total as f64 / f64::from(self.units)
+    }
 }
 
 /// Metadata about a planning task.
@@ -360,6 +391,8 @@ pub struct Task {
     pub fluents: Vec<Fact>,
     /// The comparisons that conditions, the goal or axioms need.
     pub comparisons: Vec<Comparison>,
+    /// How the costs of the operators add up to the cost of a plan.
+    pub metric: Metric,
     /// The rules of the derived facts, sorted by [`Axiom::layer`].
     pub axioms: Vec<Axiom>,
     /// The initial state, derived facts included.

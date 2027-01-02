@@ -49,6 +49,7 @@ pub(super) fn make_test_task(
         axioms: vec![],
         fluents: vec![],
         comparisons: vec![],
+        metric: crate::task::Metric::default(),
         init: state_of(init_bits, num_facts),
         goal_pos: state_of(goal_pos_bits, num_facts),
         goal_neg: state_of(goal_neg_bits, num_facts),
